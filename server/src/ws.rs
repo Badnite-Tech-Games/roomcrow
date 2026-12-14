@@ -96,6 +96,12 @@ pub struct Health {
     chg: Option<bool>,
     err: Option<String>,
     errs: Option<u32>,
+    os: Option<String>,
+    model: Option<String>,
+    app: Option<String>,
+    /// Set by the server from the connection, never taken from the client.
+    #[serde(skip_deserializing)]
+    ip: Option<String>,
 }
 
 impl Health {
@@ -105,6 +111,9 @@ impl Health {
         clip(&mut h.v, 32);
         clip(&mut h.ua, 200);
         clip(&mut h.err, 200);
+        clip(&mut h.os, 40);
+        clip(&mut h.model, 40);
+        clip(&mut h.app, 40);
         h.bat = h.bat.map(|b| b.min(100));
         Some(h)
     }
@@ -185,7 +194,8 @@ async fn device_conn(st: Shared, mut sock: WebSocket, ip: IpAddr) {
                             pending_ping = None;
                         },
                         // Unpaired screens have nothing to report and must not write to the DB.
-                        Some("hb") if paired => if let Some(h) = Health::parse(&v) {
+                        Some("hb") if paired => if let Some(mut h) = Health::parse(&v) {
+                            h.ip = Some(ip.to_string());
                             // Errors are worth seeing at once; everything else at most every 30 s.
                             // Bounded either way: one error entry a minute, one health write per 5 s.
                             let new_err = h.err.is_some() && health.as_ref().is_none_or(|o| o.err != h.err);

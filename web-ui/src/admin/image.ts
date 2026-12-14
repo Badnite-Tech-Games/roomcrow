@@ -37,3 +37,13 @@ export async function uploadImage(f: File, kind: 'photo' | 'logo'): Promise<numb
 }
 
 export const IMAGE_TYPES = 'image/png,image/jpeg,image/webp,image/svg+xml'
+
+export const VIDEO_TYPES = 'video/mp4,video/webm'
+
+/** Background video goes up as it is (the server enforces 25 MB and the container type). */
+export async function uploadVideo(f: File): Promise<number> {
+  const r = await fetch('/api/assets', { method: 'POST', headers: { 'Content-Type': f.type }, body: f, credentials: 'same-origin' })
+  const d = await r.json().catch(() => ({}))
+  if (!r.ok) throw new ApiError(r.status, d.error ?? t('Yüklenemedi'))
+  return d.id
+}

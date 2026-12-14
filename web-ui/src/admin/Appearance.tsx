@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { DEFAULT_LOOK, type Branding, type Look, type PairedState } from '../api'
 import { t } from '../i18n'
 import { RoomScreen, type Status } from '../display/RoomScreen'
-import { IMAGE_TYPES, uploadImage } from './image'
+import { IMAGE_TYPES, uploadImage, uploadVideo, VIDEO_TYPES } from './image'
 
 type Props = {
   value: Look
@@ -14,11 +14,26 @@ type Props = {
 
 const WIDGETS: [keyof Look, string][] = [
   ['clock', 'Saat'],
+  ['seconds', 'Saniye'],
   ['date', 'Tarih'],
   ['weather', 'Hava durumu'],
   ['capacity', 'Kapasite'],
+  ['company', 'Logo ve şirket adı'],
+  ['next', 'Sıradaki toplantı'],
+  ['ring', 'Süre halkası'],
   ['timeline', 'Zaman çizelgesi'],
-  ['upcoming', 'Sonraki toplantılar'],
+  ['upcoming', 'Sıradaki toplantılar'],
+]
+type Opt<K extends keyof Look> = [Look[K], string][]
+const LAYOUTS: Opt<'layout'> = [['classic', 'Klasik'], ['centered', 'Ortalı'], ['minimal', 'Sade'], ['split', 'Bölünmüş']]
+const SIZES: Opt<'font_scale'> = [['s', 'S'], ['m', 'M'], ['l', 'L'], ['xl', 'XL']]
+const FONTS: Opt<'font'> = [['system', 'Sistem'], ['rounded', 'Yuvarlak'], ['serif', 'Serif'], ['mono', 'Mono'], ['condensed', 'Dar']]
+const ALIGNS: Opt<'align'> = [['left', 'Sol'], ['center', 'Orta'], ['right', 'Sağ']]
+const RADII: Opt<'radius'> = [['sharp', 'Keskin'], ['soft', 'Yumuşak'], ['round', 'Yuvarlak']]
+const LABELS: [keyof Look, Status, string][] = [
+  ['lbl_free', 'free', 'Müsait'],
+  ['lbl_soon', 'soon', 'Birazdan dolu'],
+  ['lbl_busy', 'busy', 'Dolu'],
 ]
 const MEETING: [keyof Look, string][] = [
   ['m_title', 'Toplantı adı'],
@@ -55,11 +70,15 @@ function sample(look: Look, status: Status, branding?: Branding): PairedState {
   }
 }
 
+const MAX_VIDEO = 25 << 20
+
 export function AppearanceEditor({ value, onSave, toast, branding }: Props) {
   const [look, setLook] = useState<Look>({ ...DEFAULT_LOOK, ...value })
   const [status, setStatus] = useState<Status>('busy')
   const [busy, setBusy] = useState(false)
   const fileRef = useRef<HTMLInputElement>(null)
+  const videoRef = useRef<HTMLInputElement>(null)
+  const [tab, setTab] = useState<'color' | 'image' | 'video'>(() => (value.bg ? (value.bg_video ? 'video' : 'image') : 'color'))
   const timer = useRef<number | undefined>(undefined)
   const latest = useRef(look)
   const pending = useRef(false)
@@ -87,10 +106,37 @@ export function AppearanceEditor({ value, onSave, toast, branding }: Props) {
     }, wait)
   }
 
+  const pickTab = (k: 'color' | 'image' | 'video') => {
+    setTab(k)
+    if (look.bg && (k === 'color' || (k === 'video') !== look.bg_video)) change({ bg: null, bg_video: false })
+  }
+
+  const pickVideo = async (f: File) => {
+    setBusy(true)
+    try {
+      if (f.size > MAX_VIDEO) throw new Error(t('Video en fazla 25 MB olabilir'))
+      change({ bg: await uploadVideo(f), bg_video: true })
+    } catch (e) {
+      toast(e instanceof Error ? e.message : t('Yüklenemedi'))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const seg = <K extends keyof Look>(k: K, opts: Opt<K>) => (
+    <div className="segmented">
+      {opts.map(([v, label]) => (
+        <button key={String(v)} className={look[k] === v ? 'on' : ''} onClick={() => change({ [k]: v } as Partial<Look>)}>
+          {t(label)}
+        </button>
+      ))}
+    </div>
+  )
+
   const pickBg = async (f: File) => {
     setBusy(true)
     try {
-      change({ bg: await uploadImage(f, 'photo') })
+      change({ bg: await uploadImage(f, 'photo'), bg_video: false })
     } catch (e) {
       toast(e instanceof Error ? e.message : t('Yüklenemedi'))
     } finally {
@@ -130,27 +176,58 @@ export function AppearanceEditor({ value, onSave, toast, branding }: Props) {
           </select>
         </label>
         <div className="row">
-          <span>{t('Arka plan görseli')}</span>
-          <input
-            ref={fileRef}
-            type="file"
-            hidden
-            accept={IMAGE_TYPES}
-            onChange={(e) => {
-              const f = e.target.files?.[0]
-              if (f) pickBg(f)
-              e.target.value = ''
-            }}
-          />
-          {look.bg && (
-            <button className="btn small" onClick={() => change({ bg: null })}>
-              {t('Kaldır')}
-            </button>
-          )}
-          <button className="btn small" disabled={busy} onClick={() => fileRef.current?.click()}>
-            {look.bg ? t('Değiştir') : t('Yükle')}
-          </button>
+          <span>{t('Arka plan')}</span>
+          <div className="segmented">
+            {([['color', 'Renk'], ['image', 'Görsel'], ['video', 'Video']] as const).map(([k, label]) => (
+              <button key={k} className={tab === k ? 'on' : ''} onClick={() => pickTab(k)}>
+                {t(label)}
+              </button>
+            ))}
+          </div>
         </div>
+        {tab !== 'color' && (
+          <div className="row">
+            {look.bg ? (
+              tab === 'video' ? (
+                <video className="bg-thumb" src={`/api/assets/${look.bg}#t=0.1`} muted preload="metadata" />
+              ) : (
+                <img className="bg-thumb" src={`/api/assets/${look.bg}`} alt="" />
+              )
+            ) : (
+              <span className="group-foot">{tab === 'video' ? t('MP4 ya da WebM, en fazla 25 MB; sessiz döngüde oynar.') : t('Fotoğraf yükleyin.')}</span>
+            )}
+            <input
+              ref={fileRef}
+              type="file"
+              hidden
+              accept={IMAGE_TYPES}
+              onChange={(e) => {
+                const f = e.target.files?.[0]
+                if (f) pickBg(f)
+                e.target.value = ''
+              }}
+            />
+            <input
+              ref={videoRef}
+              type="file"
+              hidden
+              accept={VIDEO_TYPES}
+              onChange={(e) => {
+                const f = e.target.files?.[0]
+                if (f) pickVideo(f)
+                e.target.value = ''
+              }}
+            />
+            {look.bg && (
+              <button className="btn small" onClick={() => change({ bg: null, bg_video: false })}>
+                {t('Kaldır')}
+              </button>
+            )}
+            <button className="btn small" disabled={busy} onClick={() => (tab === 'video' ? videoRef : fileRef).current?.click()}>
+              {look.bg ? t('Değiştir') : t('Yükle')}
+            </button>
+          </div>
+        )}
         {look.bg && (
           <label className="row slider-row">
             <span>{t('Renk yoğunluğu')}</span>
@@ -167,6 +244,58 @@ export function AppearanceEditor({ value, onSave, toast, branding }: Props) {
         )}
       </div>
       <p className="group-foot">{t('Görsel, durum rengiyle boyanarak zemine yerleşir; yazılar okunur kalsın diye yoğunluğu yüksek tutun.')}</p>
+
+      <h3 className="group-title">{t('Yerleşim')}</h3>
+      <div className="group">
+        <div className="row">
+          <span>{t('Düzen')}</span>
+          {seg('layout', LAYOUTS)}
+        </div>
+        <div className="row">
+          <span>{t('Hizalama')}</span>
+          {seg('align', ALIGNS)}
+        </div>
+        <div className="row">
+          <span>{t('Köşe yuvarlaklığı')}</span>
+          {seg('radius', RADII)}
+        </div>
+      </div>
+
+      <h3 className="group-title">{t('Yazı')}</h3>
+      <div className="group">
+        <div className="row">
+          <span>{t('Yazı boyutu')}</span>
+          {seg('font_scale', SIZES)}
+        </div>
+        <label className="row">
+          <span>{t('Yazı tipi')}</span>
+          <select className="popup" value={look.font} onChange={(e) => change({ font: e.target.value as Look['font'] })}>
+            {FONTS.map(([v, label]) => (
+              <option key={v} value={v}>
+                {t(label)}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="row">
+          <span>{t('24 saat biçimi')}</span>
+          <input type="checkbox" className="switch" checked={look.h24} onChange={(e) => change({ h24: e.target.checked })} />
+        </label>
+        {LABELS.map(([k, s, label]) => (
+          <label key={k} className="row">
+            <span>{t('Yazı')}: {t(label)}</span>
+            <input
+              className="inline-input"
+              maxLength={20}
+              placeholder={t(label)}
+              value={look[k] as string}
+              onFocus={() => setStatus(s)}
+              onChange={(e) => change({ [k]: e.target.value }, 600)}
+            />
+          </label>
+        ))}
+      </div>
+      <p className="group-foot">{t('Durum yazılarını boş bırakırsanız ekran diline göre varsayılan yazı kullanılır.')}</p>
 
       <h3 className="group-title">{t('Ekranda')}</h3>
       <div className="group">
@@ -186,6 +315,16 @@ export function AppearanceEditor({ value, onSave, toast, branding }: Props) {
             onChange={(e) => change({ note: e.target.value }, 800)}
           />
         </label>
+        <div className="row">
+          <span>{t('Listede toplantı sayısı')}</span>
+          <select className="popup" value={look.upcoming_n} onChange={(e) => change({ upcoming_n: Number(e.target.value) })}>
+            {[0, 1, 2, 3, 4, 5].map((n) => (
+              <option key={n} value={n}>
+                {n}
+              </option>
+            ))}
+          </select>
+        </div>
       </div>
 
       <h3 className="group-title">{t('Toplantı bilgileri')}</h3>

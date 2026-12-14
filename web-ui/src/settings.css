@@ -1,0 +1,15 @@
+.st-layout { display: grid; grid-template-columns: 200px minmax(0, 720px); gap: 24px; align-items: start; }
+.st-nav { position: sticky; top: 8px; display: flex; flex-direction: column; gap: 2px; }
+.st-tab { display: flex; align-items: center; gap: 8px; height: 34px; padding: 0 12px; border-radius: 8px; color: var(--label-2); text-align: left; font-weight: 500; }
+.st-tab:hover { background: var(--fill); }
+.st-tab.on { background: color-mix(in srgb, var(--accent) 15%, transparent); color: var(--accent); }
+.st-tab.danger { margin-top: 12px; color: var(--red); }
+.st-body .hint { font-size: 12px; }
+.st-body .num { max-width: 90px; }
+.st-body .wrap { word-break: break-all; text-align: right; }
+.st-body .area { height: auto; padding: 8px 10px; font-family: ui-monospace, monospace; resize: vertical; width: 100%; }
+.st-body .warn-row { color: var(--orange); font-size: 13px; }
+@media (max-width: 760px) {
+  .st-layout { grid-template-columns: 1fr; }
+  .st-nav { position: static; flex-direction: row; flex-wrap: wrap; }
+}

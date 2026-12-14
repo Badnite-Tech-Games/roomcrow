@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { Check, Megaphone, Moon, Plus, Power, RotateCw, Sun, SunMedium, Trash2, Volume2, X } from 'lucide-react'
-import { api, ApiError, fmtTime, type DeviceRow, type DisplayState, type Pending } from '../api'
+import { api, ApiError, fmtTime, type DeviceRow, type DisplayState, type Health, type Pending } from '../api'
 import { RoomScreen } from '../display/RoomScreen'
 import { t } from '../i18n'
 import type { Data } from './Admin'
@@ -26,7 +26,7 @@ export function DevicesPage({ data, initialPairCode, initialSelected }: { data: 
               </button>
             )}
             <button className="btn primary" onClick={() => setPairing('')}>
-              <Plus size={16} strokeWidth={2.5} /> {t('Ekran Ekle')}
+              <Plus size={16} strokeWidth={2.5} /> {t('Ekran ekle')}
             </button>
           </div>
         </header>
@@ -189,9 +189,9 @@ function Inspector({ device, data, onClose }: { device: DeviceRow; data: Data; o
 
   const actions: [string, React.ReactNode, string][] = [
     ['reload', <RotateCw size={18} />, t('Yenile')],
-    ['sleep', <Moon size={18} />, t('Uyku')],
+    ['sleep', <Moon size={18} />, t('Uyut')],
     ['wake', <Sun size={18} />, t('Uyandır')],
-    ['clear_cache', <Trash2 size={18} />, t('Önbellek')],
+    ['clear_cache', <Trash2 size={18} />, t('Önbelleği temizle')],
     ['reboot', <Power size={18} />, t('Yeniden başlat')],
   ]
 
@@ -230,10 +230,26 @@ function Inspector({ device, data, onClose }: { device: DeviceRow; data: Data; o
             ))}
           </select>
         </label>
-        <div className="row">
-          <span>Platform</span>
-          <span className="muted">{device.platform}</span>
-        </div>
+        {(() => {
+          let h: Health = {}
+          try {
+            h = device.health ? JSON.parse(device.health) : {}
+          } catch {}
+          const info: [string, string | undefined][] = [
+            [t('Sistem'), h.os ?? device.platform],
+            [t('Uygulama'), h.app ?? h.v],
+            [t('Model'), h.model],
+            [t('IP'), h.ip],
+            [t('Çözünürlük'), h.w ? `${h.w}×${h.h}` : undefined],
+            [t('Pil'), h.bat != null ? `${t('%{n}', { n: h.bat })}${h.chg ? ' ⚡' : ''}` : undefined],
+          ]
+          return info.filter(([, v]) => v).map(([k, v]) => (
+            <div className="row" key={k}>
+              <span>{k}</span>
+              <span className="muted">{v}</span>
+            </div>
+          ))
+        })()}
       </div>
 
       <div className="action-grid">
@@ -249,7 +265,7 @@ function Inspector({ device, data, onClose }: { device: DeviceRow; data: Data; o
         <Slider icon={<Volume2 size={16} />} label={t('Ses')} disabled={!device.online} onCommit={(v) => send(one, 'volume', v)} />
         <Slider icon={<SunMedium size={16} />} label={t('Parlaklık')} disabled={!device.online} onCommit={(v) => send(one, 'brightness', v)} />
       </div>
-      <p className="group-foot">{t('Ses, parlaklık ve yeniden başlatma Android ve Linux istemcide uygulanır.')}</p>
+      <p className="group-foot">{t('Ses, parlaklık ve yeniden başlatma yalnızca Android ve Linux istemcilerde çalışır.')}</p>
 
       <h3 className="group-title">{t('Duyuru')}</h3>
       <div className="group pad">
@@ -376,9 +392,9 @@ function PairSheet({ data, initial, onClose }: { data: Data; initial: string; on
   }
 
   return (
-    <Sheet title={t('Ekran Ekle')} onClose={onClose}>
+    <Sheet title={t('Ekran ekle')} onClose={onClose}>
       <form onSubmit={submit}>
-        <h2 className="sheet-title">{t('Ekran Ekle')}</h2>
+        <h2 className="sheet-title">{t('Ekran ekle')}</h2>
         <p className="muted center">{t('Ekranda görünen 6 haneli kodu girin.')}</p>
         {data.pending.length === 0 && <HowTo />}
         <div className={`otp${err ? ' shake' : ''}`}>

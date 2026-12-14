@@ -3,6 +3,7 @@ import { Plus, Trash2, Users } from 'lucide-react'
 import { api, fmtDay, fmtTime, type Branding, type Ev, type Look } from '../api'
 import { AppearanceEditor } from './Appearance'
 import { EventSheet } from './EventSheet'
+import { NoticePicker, WayEditor } from './NoticePicker'
 import { t } from '../i18n'
 import type { Data } from './Admin'
 
@@ -78,8 +79,8 @@ function RoomDetail({ roomId, data }: { roomId: number; data: Data }) {
     api<Ev[]>(`/api/rooms/${roomId}/events`).then(setEvents).catch((e) => data.toast(e.message))
   }, [roomId, data.tick])
 
-  const saveRoom = () =>
-    api(`/api/rooms/${roomId}`, { method: 'PATCH', body: { name, capacity: cap ? Number(cap) : null, floor: floor.trim() || null } })
+  const saveRoom = (extra: object = {}) =>
+    api(`/api/rooms/${roomId}`, { method: 'PATCH', body: { name, capacity: cap ? Number(cap) : null, floor: floor.trim() || null, ...extra } })
       .then(data.reload)
       .catch((e) => data.toast(e.message))
 
@@ -131,6 +132,18 @@ function RoomDetail({ roomId, data }: { roomId: number; data: Data }) {
           <input className="inline-input" placeholder={t('İsteğe bağlı')} value={floor} onChange={(e) => setFloor(e.target.value)} onBlur={() => floor.trim() !== (room.floor ?? '') && saveRoom()} />
         </label>
       </div>
+
+      <h3 className="group-title">{t('Yön tabelası')}</h3>
+      <div className="group">
+        <WayEditor value={room.wayfinding ?? []} onChange={(wayfinding) => saveRoom({ wayfinding })} />
+      </div>
+      <p className="group-foot">{t('Kapı ekranında yön okları olarak görünür. En fazla 6.')}</p>
+
+      <h3 className="group-title">{t('Varsayılan duyurular')}</h3>
+      <div className="group">
+        <NoticePicker value={room.default_notices ?? []} onChange={(default_notices) => saveRoom({ default_notices })} />
+      </div>
+      <p className="group-foot">{t('Bu odadaki her toplantıda, toplantının kendi duyurularına ek olarak gösterilir.')}</p>
 
       <h3 className="group-title">{t('Takvim')}</h3>
       <form className="group event-form" onSubmit={addEvent}>

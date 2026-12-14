@@ -1,14 +1,16 @@
 # Roomcrow Screen (Android kiosk)
 
-Native shell for the Roomcrow door display. It finds your Roomcrow server on the LAN (mDNS `_roomcrow._tcp`) or takes a manual address, then shows `https://<host>:8787/display` fullscreen in a WebView and exposes the `RoomcrowNative` bridge (brightness, volume).
+Native shell for the Roomcrow door display. It finds your Roomcrow server on the LAN (mDNS `_roomcrow._tcp`) or takes a manual address, then shows `https://<host>:8787/display` fullscreen in a WebView and exposes the `RoomcrowNative` bridge (brightness, volume, `info()` -> JSON with os/model/app/ip).
 
 - The server's self-signed certificate is trusted only by SPKI pin (trust-on-first-use: you confirm the fingerprint once).
-- Offline page with a 5 s retry; reloads when the network returns.
+- Modern offline page (logo, address, 5 s retry countdown); reloads when the network returns.
 - No Device Owner needed. If the app is Device Owner it also pins itself with lock task. `reboot` commands are ignored.
 
 ## Install
 
 Sideload `out/roomcrow-screen.apk` (`adb install -r out/roomcrow-screen.apk`, or copy to the tablet and open it; allow "install unknown apps"). Min Android 7.0 (API 24).
+
+Setup/Settings use a small dark palette in `Ui.java`; Settings shows app/Android/device/IP info. Screen stays awake in every activity.
 
 ## Kiosk setup
 
@@ -28,3 +30,9 @@ powershell -File build.ps1
 ```
 
 Output: `out/roomcrow-screen.apk`. Signing uses `ROOMCROW_KEYSTORE` / `ROOMCROW_KS_PASS` (optional `ROOMCROW_KS_ALIAS`) if set, otherwise a local `roomcrow-release.jks` is created (password in `.keystore-pass`, both git-ignored). Keep that keystore: updates must be signed with the same key. Icons are generated once by `tools/make_icons.py` (Pillow).
+
+## Kiosk lock / Kiosk kilidi
+
+EN: After the first pairing the app locks itself with lock task (`startLockTask`). Without Device Owner, Android shows an "App is pinned" prompt once and the user can leave with back+recents. With Device Owner the lock is full: no system bars, no keyguard, this app is the persistent Home. Make it owner on a freshly reset device with no accounts: `adb shell dpm set-device-owner tech.badnite.roomcrow/.AdminReceiver` (Android Enterprise QR provisioning also works). Only way out: 7 taps top-left, PIN, Settings > Exit. Settings has a Kiosk lock card (toggle, status, **Remove device-owner lock**). To release by hand: `adb shell dpm remove-active-admin tech.badnite.roomcrow/.AdminReceiver`.
+
+TR: Ilk eslestirmeden sonra uygulama kendini kilitler. Device Owner yoksa Android bir kez "uygulama sabitlendi" uyarisi verir, geri+son uygulamalar ile cikilabilir. Device Owner ile kilit tamdir (sistem cubuklari, kilit ekrani yok, ana ekran bu uygulama). Hesapsiz, yeni sifirlanmis cihazda: `adb shell dpm set-device-owner tech.badnite.roomcrow/.AdminReceiver`. Cikis: sol ustte 7 dokunus, PIN, Ayarlar > Exit. Ayarlar'da "Remove device-owner lock" ile kilit kaldirilir; elle: `adb shell dpm remove-active-admin tech.badnite.roomcrow/.AdminReceiver`.

@@ -3,10 +3,14 @@ mod audit;
 mod branding;
 mod db;
 mod discovery;
+mod integrations;
 mod look;
 mod security;
+mod presets;
 mod service;
+mod system;
 mod tls;
+mod users;
 mod web;
 mod ws;
 
@@ -44,6 +48,9 @@ pub struct Args {
     /// PEM private key for --tls-cert
     #[arg(long, requires = "tls_cert")]
     pub tls_key: Option<PathBuf>,
+    /// Address to listen on (default: all interfaces with TLS, 127.0.0.1 without). Overrides the Settings page.
+    #[arg(long, env = "ROOMCROW_BIND")]
+    pub bind: Option<std::net::IpAddr>,
     /// Client network allowed to connect, repeatable (default: private and link-local ranges)
     #[arg(long = "allow", value_name = "CIDR")]
     pub allow: Vec<IpNet>,
@@ -59,6 +66,10 @@ pub struct Args {
     /// After --install, open the panel in the browser (Windows)
     #[arg(long, hide = true)]
     pub open: bool,
+    /// Forgot the panel password: set a new random one for USER (default: the first owner) and print it.
+    /// Run it on the server machine; it needs access to the data folder, nothing else.
+    #[arg(long, value_name = "USER", num_args = 0..=1, default_missing_value = "", conflicts_with_all = ["install", "uninstall"])]
+    pub reset_password: Option<String>,
     /// Internal: started by the Windows service manager
     #[arg(long, hide = true)]
     pub service: bool,
@@ -78,6 +89,7 @@ pub struct AppState {
     /// SPKI pin of the self-signed certificate, for clients to trust it.
     pub pin: Option<String>,
     pub allow: Vec<IpNet>,
+    pub net: system::NetInfo,
     pub limiter: security::Limiter,
 }
 pub type Shared = Arc<AppState>;
@@ -108,6 +120,9 @@ fn main() -> anyhow::Result<()> {
     #[cfg(windows)]
     if args.service {
         return service::run_windows();
+    }
+    if let Some(user) = &args.reset_password {
+        return tokio::runtime::Runtime::new()?.block_on(users::reset_cli(&args.data_dir, user));
     }
     init_logging(&args, false)?;
     tokio::runtime::Runtime::new()?.block_on(serve(args, shutdown_signal()))
@@ -149,7 +164,7 @@ pub async fn serve(args: Args, shutdown: impl Future<Output = ()> + Send + 'stat
     std::fs::create_dir_all(&args.data_dir)?;
     let db = db::open(&args.data_dir).await?;
 
-    let has_admin: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM admin)").fetch_one(&db).await?;
+    let has_admin: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM users)").fetch_one(&db).await?;
     let setup_code = (!has_admin).then(|| db::random_token()[..8].to_uppercase());
     if let Some(code) = &setup_code {
         let file = args.data_dir.join("setup-code.txt");
@@ -164,6 +179,10 @@ pub async fn serve(args: Args, shutdown: impl Future<Output = ()> + Send + 'stat
         .timeout(Duration::from_secs(10))
         .user_agent(concat!("Roomcrow/", env!("CARGO_PKG_VERSION")))
         .build()?;
+    let (listener, net) = system::open_listener(&db, args.bind, tls.is_some(), args.port).await?;
+    let (allow, allow_source) = system::resolve_allow(&db, &args.allow).await;
+    let net = system::NetInfo { allow_source, ..net };
+    system::mark_started();
     let st: Shared = Arc::new(AppState {
         db,
         hub: ws::Hub::new(),
@@ -173,11 +192,18 @@ pub async fn serve(args: Args, shutdown: impl Future<Output = ()> + Send + 'stat
         weather: Mutex::new(None),
         tls: tls.is_some(),
         pin: pin.clone(),
-        allow: if args.allow.is_empty() { security::default_allow() } else { args.allow.clone() },
+        allow,
+        net,
         limiter: security::Limiter::default(),
     });
     branding::spawn_weather(st.clone());
     audit::spawn_prune(st.clone());
+    integrations::spawn(st.clone());
+    system::spawn(st.clone());
+    if let Some(why) = &st.net.fell_back {
+        tracing::warn!("Kayıtlı dinleme adresi kullanılamadı, varsayılan açıldı: {why}");
+        audit::record(&st, "sistem", None, "server.bind_fallback", None, serde_json::json!({ "reason": why, "bind": st.net.bind.to_string() })).await;
+    }
 
     let _mdns = if args.no_mdns {
         None
@@ -188,16 +214,16 @@ pub async fn serve(args: Args, shutdown: impl Future<Output = ()> + Send + 'stat
     // Outermost first: refuse foreign networks before anything else runs.
     let app = api::router(st.clone())
         .fallback(web::static_handler)
+        .layer(axum::middleware::from_fn_with_state(st.clone(), users::rbac))
         .layer(axum::middleware::from_fn_with_state(st.clone(), security::headers))
         .layer(tower_http::timeout::TimeoutLayer::with_status_code(axum::http::StatusCode::REQUEST_TIMEOUT, Duration::from_secs(30)))
         .layer(DefaultBodyLimit::max(1 << 20))
         .layer(axum::middleware::from_fn_with_state(st.clone(), security::allowlist))
         .into_make_service_with_connect_info::<SocketAddr>();
 
-    // Without TLS only a proxy on this machine may connect; never expose cleartext to the LAN.
-    let addr = SocketAddr::from((if tls.is_some() { [0, 0, 0, 0] } else { [127, 0, 0, 1] }, args.port));
+    let addr = st.net.bind;
     let nets: Vec<String> = st.allow.iter().map(ToString::to_string).collect();
-    audit::record(&st, "sistem", None, "server.start", None, serde_json::json!({ "version": VERSION, "tls": st.tls, "allow": nets }))
+    audit::record(&st, "sistem", None, "server.start", None, serde_json::json!({ "version": VERSION, "tls": st.tls, "allow": nets, "bind": addr.to_string(), "bind_source": st.net.source }))
         .await;
     tracing::info!("İzinli ağlar: {}", nets.join(", "));
 
@@ -213,16 +239,16 @@ pub async fn serve(args: Args, shutdown: impl Future<Output = ()> + Send + 'stat
                 shutdown.await;
                 h.graceful_shutdown(Some(Duration::from_secs(5)));
             });
-            tracing::info!("Roomcrow {VERSION} dinliyor: https://0.0.0.0:{}", args.port);
-            axum_server::bind_rustls(addr, config).handle(handle).serve(app).await?;
+            tracing::info!("Roomcrow {VERSION} dinliyor: https://{addr}");
+            axum_server::from_tcp_rustls(listener, config).handle(handle).serve(app).await?;
         }
         None => {
             tracing::warn!(
                 "TLS kapalı: yalnız 127.0.0.1 dinleniyor. Aynı makinedeki TLS sonlandıran ters vekil içindir; \
                  izin listesi ve hız sınırı vekilin adresini görür."
             );
-            let listener = tokio::net::TcpListener::bind(addr).await?;
-            tracing::info!("Roomcrow {VERSION} dinliyor: http://127.0.0.1:{}", args.port);
+            let listener = tokio::net::TcpListener::from_std(listener)?;
+            tracing::info!("Roomcrow {VERSION} dinliyor: http://{addr}");
             axum::serve(listener, app).with_graceful_shutdown(shutdown).await?;
         }
     }

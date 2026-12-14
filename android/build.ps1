@@ -4,7 +4,7 @@ $root = $PSScriptRoot
 $sdk = if ($env:ANDROID_HOME) { $env:ANDROID_HOME } else { 'C:\Users\slymn\AppData\Local\Android\Sdk' }
 $bt = Join-Path $sdk 'build-tools\34.0.0'
 $jar = Join-Path $sdk 'platforms\android-34\android.jar'
-$versionName = '0.2.0'; $versionCode = 2
+$versionName = '0.3.1'; $versionCode = 4
 
 # JDK discovery
 $jdk = $env:JAVA_HOME

@@ -54,6 +54,12 @@ public class DisplayActivity extends Activity {
             return;
         }
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        // Draw under the camera cutout (notch); the page keeps its text inside the safe area.
+        if (Build.VERSION.SDK_INT >= 28) {
+            getWindow().getAttributes().layoutInDisplayCutoutMode = Build.VERSION.SDK_INT >= 30
+                    ? WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+                    : WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+        }
         wv = new WebView(this);
         wv.setBackgroundColor(Color.BLACK);
         WebSettings s = wv.getSettings();
@@ -91,10 +97,7 @@ public class DisplayActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
-        try {
-            DevicePolicyManager d = (DevicePolicyManager) getSystemService(Context.DEVICE_POLICY_SERVICE);
-            if (d.isDeviceOwnerApp(getPackageName())) startLockTask();
-        } catch (Exception ignored) { }
+        Kiosk.lock(this);
     }
 
     @Override
@@ -107,6 +110,7 @@ public class DisplayActivity extends Activity {
     @Override
     public void onWindowFocusChanged(boolean f) {
         super.onWindowFocusChanged(f);
+        if (f) Kiosk.lock(this);
         if (f) getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LAYOUT_STABLE
                 | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
                 | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_FULLSCREEN
@@ -152,13 +156,39 @@ public class DisplayActivity extends Activity {
         }
     }
 
+    /** Company name and logo remembered from the last online visit; Roomcrow's own mark until then. */
+    private String brandHtml() {
+        String name = Cfg.p(this).getString("brand_name", "");
+        String logo = Cfg.p(this).getString("brand_logo", "");
+        String mark = "<svg viewBox='0 0 48 48' fill='none' stroke='#F0F3F8' stroke-width='3.5' stroke-linecap='round' stroke-linejoin='round'>"
+                + "<path d='M13 42V22a11 11 0 0 1 22 0v20z'/><path d='M20 32h8'/></svg>";
+        String box = logo.matches("data:image/(png|jpeg|webp|svg\\+xml);base64,[A-Za-z0-9+/=]+")
+                ? "<div class='logo' style='background:#fff;width:auto;min-width:84px;padding:0 18px'><img src='" + logo + "' style='max-height:56px;max-width:220px'></div>"
+                : "<div class='logo'>" + mark + "</div>";
+        return box + (name.isEmpty() ? "" : "<div style='font-size:20px;font-weight:600;margin:-6px 0 18px'>" + android.text.Html.escapeHtml(name) + "</div>");
+    }
+
     private void showOffline() {
         offline = true;
-        String html = "<html><body style='background:#000;color:#ccc;font-family:sans-serif;display:flex;"
-                + "align-items:center;justify-content:center;height:100vh;margin:0;text-align:center'>"
-                + "<div><h1>Roomcrow</h1><p>Server unreachable. Retrying...</p><p style='color:#666'>"
-                + Cfg.hostPort(this) + "</p></div><script>setTimeout(function(){location.replace("
-                + JSONObject.quote(Cfg.url(this)) + ")},5000)</script></body></html>";
+        String html = "<!doctype html><html><head><meta name='viewport' content='width=device-width,initial-scale=1'><style>"
+                + "html,body{margin:0;height:100%;background:#0F1218;color:#F0F3F8;font-family:sans-serif}"
+                + "body{display:flex;align-items:center;justify-content:center;text-align:center}"
+                + ".c{padding:32px;max-width:520px}"
+                + ".logo{width:84px;height:84px;border-radius:22px;background:#1E2530;border:1px solid #2E3746;margin:0 auto 24px;"
+                + "display:flex;align-items:center;justify-content:center}"
+                + ".logo svg{width:48px;height:48px}"
+                + "h1{font-size:28px;margin:0 0 10px}"
+                + ".a{display:inline-block;color:#8A95A6;background:#1E2530;border:1px solid #2E3746;border-radius:20px;padding:6px 16px;font-size:15px}"
+                + ".r{margin-top:24px;color:#8A95A6;font-size:16px}"
+                + ".d span{display:inline-block;width:9px;height:9px;margin:0 4px;border-radius:50%;background:#4D9EFF;opacity:.25;animation:p 1.2s infinite}"
+                + ".d span:nth-child(2){animation-delay:.2s}.d span:nth-child(3){animation-delay:.4s}"
+                + "@keyframes p{50%{opacity:1}}</style></head><body><div class='c'>"
+                + brandHtml()
+                + "<h1>Cannot reach the server</h1><div class='a'>" + android.text.Html.escapeHtml(Cfg.hostPort(this)) + "</div>"
+                + "<div class='r'><span id='t'>Retrying in 5 s</span></div><div class='d' style='margin-top:18px'><span></span><span></span><span></span></div>"
+                + "<script>var n=5,e=document.getElementById('t'),u=" + JSONObject.quote(Cfg.url(this)).replace("<", "\\u003c")
+                + ";setInterval(function(){n--;if(n<=0){e.textContent='Retrying\u2026';location.replace(u)}else e.textContent='Retrying in '+n+' s'},1000)</script>"
+                + "</div></body></html>";
         wv.loadDataWithBaseURL(null, html, "text/html", "utf-8", null);
     }
 
@@ -170,7 +200,15 @@ public class DisplayActivity extends Activity {
 
         @Override
         public void onPageFinished(WebView v, String url) {
-            if (url.startsWith("http") && !failed) offline = false;
+            if (url.startsWith("http") && !failed) {
+                offline = false;
+                injectInsets();
+                // Remember the company name and logo so the offline page can show them.
+                v.evaluateJavascript("(async function(){try{var i=await (await fetch('/api/info')).json(),d='';"
+                        + "if(i.logo){var b=await (await fetch('/api/branding/logo?v='+i.logo)).blob();"
+                        + "d=await new Promise(function(r){var f=new FileReader();f.onload=function(){r(f.result)};f.readAsDataURL(b)})}"
+                        + "RoomcrowNative.brand(i.company||'',d)}catch(e){}})()", null);
+            }
         }
 
         @Override
@@ -198,8 +236,8 @@ public class DisplayActivity extends Activity {
             if (asking) return;
             asking = true;
             new AlertDialog.Builder(DisplayActivity.this).setTitle("Trust this server?")
-                    .setMessage("Certificate pin (SHA-256 of public key):\n\n" + got
-                            + "\n\nCompare with the server's pin before trusting.")
+                    .setMessage("Certificate fingerprint (SHA-256 of the public key):\n\n" + got
+                            + "\n\nCompare it with the fingerprint on the server's Settings page before trusting it.")
                     .setCancelable(false)
                     .setNegativeButton("Reject", new DialogInterface.OnClickListener() {
                         @Override public void onClick(DialogInterface d, int w) { decide(null); }
@@ -218,9 +256,47 @@ public class DisplayActivity extends Activity {
         if (pin == null) { failed = true; showOffline(); }
     }
 
+    /** The page cannot see the camera cutout on every WebView: hand it the safe insets as CSS variables. */
+    private void injectInsets() {
+        if (Build.VERSION.SDK_INT < 28 || wv == null) return;
+        android.view.WindowInsets wi = getWindow().getDecorView().getRootWindowInsets();
+        android.view.DisplayCutout dc = wi == null ? null : wi.getDisplayCutout();
+        float d = getResources().getDisplayMetrics().density;
+        int l = dc == null ? 0 : dc.getSafeInsetLeft(), r = dc == null ? 0 : dc.getSafeInsetRight();
+        int t = dc == null ? 0 : dc.getSafeInsetTop(), b = dc == null ? 0 : dc.getSafeInsetBottom();
+        wv.evaluateJavascript("var s=document.documentElement.style;s.setProperty('--native-sl','" + Math.round(l / d) + "px');"
+                + "s.setProperty('--native-sr','" + Math.round(r / d) + "px');s.setProperty('--native-st','" + Math.round(t / d) + "px');"
+                + "s.setProperty('--native-sb','" + Math.round(b / d) + "px')", null);
+    }
+
+    @Override
+    public void onConfigurationChanged(android.content.res.Configuration c) {
+        super.onConfigurationChanged(c);
+        if (wv != null) wv.post(new Runnable() { @Override public void run() { injectInsets(); } });
+    }
+
     private final class Bridge {
         @JavascriptInterface
+        public void brand(String company, String logo) {
+            if (company == null) company = "";
+            if (logo == null || logo.length() > 900_000 || !logo.matches("data:image/(png|jpeg|webp|svg\\+xml);base64,[A-Za-z0-9+/=]+")) logo = "";
+            Cfg.p(DisplayActivity.this).edit().putString("brand_name", company.length() > 80 ? company.substring(0, 80) : company)
+                    .putString("brand_logo", logo).apply();
+        }
+
+        @JavascriptInterface
         public String platform() { return "android"; }
+
+        @JavascriptInterface
+        public String info() {
+            try {
+                String v = "";
+                try { v = getPackageManager().getPackageInfo(getPackageName(), 0).versionName; } catch (Exception ignored) { }
+                return new JSONObject().put("os", "Android " + Build.VERSION.RELEASE)
+                        .put("model", Build.MANUFACTURER + " " + Build.MODEL).put("app", v)
+                        .put("ip", Ui.localIp()).toString();
+            } catch (Exception e) { return "{}"; }
+        }
 
         @JavascriptInterface
         public void command(String json) {

@@ -21,10 +21,33 @@ type Battery = { level: number; charging: boolean }
 let battery: Battery | null = null
 ;(navigator as Navigator & { getBattery?: () => Promise<Battery> }).getBattery?.().then((b) => (battery = b)).catch(() => {})
 
+/** OS / model / app for the status board: native bridge first, then the user agent. */
+function deviceInfo() {
+  let os = '', model = '', app = ''
+  try {
+    const i = JSON.parse(window.RoomcrowNative?.info?.() ?? '{}')
+    os = String(i.os ?? '')
+    model = String(i.model ?? '')
+    app = String(i.app ?? '')
+  } catch {}
+  const ua = navigator.userAgent
+  if (!os) {
+    const m = /Android (\d+(?:\.\d+)?)/.exec(ua)
+    const nt = /Windows NT (\d+)\.(\d+)/.exec(ua)
+    const ios = /(?:iPhone|iPad).*? OS (\d+)/.exec(ua)
+    const hint = (navigator as Navigator & { userAgentData?: { platform?: string } }).userAgentData?.platform
+    os = m ? `Android ${m[1]}` : ios ? `iOS ${ios[1]}` : nt ? (+nt[1] >= 10 ? 'Windows 10/11' : 'Windows') : /Mac OS X/.test(ua) ? 'macOS' : /CrOS/.test(ua) ? 'ChromeOS' : /Linux/.test(ua) ? 'Linux' : hint ?? ''
+  }
+  if (!model) model = /Android[^;]*; ([^;)]+?)(?: Build|\))/.exec(ua)?.[1] ?? ''
+  if (!app) app = window.RoomcrowNative ? 'Roomcrow Screen' : 'Browser'
+  return { os: os.slice(0, 40), model: model.slice(0, 40), app: app.slice(0, 40) }
+}
+
 function health() {
   const mem = (performance as Performance & { memory?: { usedJSHeapSize: number } }).memory
   return {
     t: 'hb',
+    ...deviceInfo(),
     v: __APP_VERSION__,
     ua: navigator.userAgent.slice(0, 200),
     w: screen.width,
@@ -41,7 +64,7 @@ function health() {
 /** Native shells (Android WebView, Linux helper) may inject this bridge for hardware commands. */
 declare global {
   interface Window {
-    RoomcrowNative?: { command(json: string): void; platform?(): string }
+    RoomcrowNative?: { command(json: string): void; platform?(): string; info?(): string }
   }
 }
 
@@ -65,6 +88,15 @@ export default function Display() {
   const [pending, setPending] = useState(false)
   const [toast, setToast] = useState<string | null>(null)
   const [secret, setSecret] = useState(false)
+  // Admin-password dialog for changes made on the screen (server says `lock`).
+  const [ask, setAsk] = useState<{ path: string; body: Record<string, unknown> } | null>(null)
+  const [askErr, setAskErr] = useState('')
+  const locked = !!(state as { lock?: boolean } | null)?.lock
+  const guard = (path: string, body: Record<string, unknown>) => {
+    if (!locked) return act(path, body)
+    setAskErr('')
+    setAsk({ path, body })
+  }
 
   const forget = useCallback(() => {
     localStorage.removeItem(TOKEN_KEY)
@@ -73,14 +105,15 @@ export default function Display() {
     setState(null)
   }, [])
 
+  const secs = !!(state?.paired && state.look?.seconds)
   useEffect(() => {
-    // The screen shows minutes only: re-render once a minute, checked every 5 s (old tablets).
+    // The screen shows minutes only: re-render once a minute, checked every 5 s (old tablets); every second with a seconds clock.
     const t = setInterval(() => {
       const n = Date.now() + skew.current
-      setNow((o) => (Math.floor(o / 60000) === Math.floor(n / 60000) ? o : n))
-    }, 5000)
+      setNow((o) => (Math.floor(o / (secs ? 1000 : 60000)) === Math.floor(n / (secs ? 1000 : 60000)) ? o : n))
+    }, secs ? 500 : 5000)
     return () => clearInterval(t)
-  }, [])
+  }, [secs])
 
   // First boot: get an identity from the server.
   useEffect(() => {
@@ -197,7 +230,14 @@ export default function Display() {
     try {
       await api(path, { token: token!, body: body ?? {} })
       await load()
+      setAsk(null)
     } catch (e) {
+      // Wrong password: stay in the dialog, which shows the error itself.
+      if (e instanceof ApiError && e.status === 403 && ask) {
+        setAskErr(e.message)
+        setPending(false)
+        return
+      }
       setToast(e instanceof Error ? e.message : t('İşlem başarısız'))
       clearTimeout(toastTimer.current)
       toastTimer.current = window.setTimeout(() => setToast(null), 3500)
@@ -221,8 +261,8 @@ export default function Display() {
           state={state}
           now={now}
           pending={pending}
-          onBook={(minutes) => act('/api/display/book', { minutes })}
-          onEnd={(event_id) => act('/api/display/end', { event_id })}
+          onBook={(minutes) => guard('/api/display/book', { minutes })}
+          onEnd={(event_id) => guard('/api/display/end', { event_id })}
         />
       ) : (
         <Pairing code={state.pairing.code} expires={state.pairing.expires} now={now} />
@@ -230,6 +270,14 @@ export default function Display() {
 
       {!online && state?.paired && (
         <div className="offline-badge">{t('Bağlantı yok')}{lastSync ? ` · ${t('son güncelleme {t}', { t: fmtTime(lastSync / 1000) })}` : ''}</div>
+      )}
+      {ask && (
+        <PasswordSheet
+          err={askErr}
+          pending={pending}
+          onCancel={() => setAsk(null)}
+          onOk={(password) => act(ask.path, { ...ask.body, password })}
+        />
       )}
       {toast && <div className="display-toast">{toast}</div>}
       {sleeping && <div className="sleep-veil" onClick={() => setSleeping(false)} />}
@@ -297,7 +345,7 @@ function Pairing({ code, expires, now }: { code: string; expires: number; now: n
             <span>{code.slice(3)}</span>
           </div>
           <ol className="pair-steps">
-            <li>{t("Yönetim panelinde Ekran Ekle'yi seçip kodu girin")}</li>
+            <li>{t("Yönetim panelinde “Ekran ekle”yi seçip kodu girin")}</li>
             <li>{t('ya da QR kodu telefon kamerasıyla okutun')}</li>
           </ol>
           <div className="pair-timer">
@@ -306,6 +354,49 @@ function Pairing({ code, expires, now }: { code: string; expires: number; now: n
         </div>
         <div className="pair-qr">{qr && <img src={qr} alt={t('Eşleştirme QR kodu')} />}</div>
       </div>
+    </div>
+  )
+}
+
+function PasswordSheet({ err, pending, onCancel, onOk }: { err: string; pending: boolean; onCancel: () => void; onOk: (pw: string) => void }) {
+  const [pw, setPw] = useState('')
+  const [shake, setShake] = useState(0)
+  const timer = useRef<number | undefined>(undefined)
+  const box = useRef<HTMLInputElement>(null)
+  const idle = () => {
+    clearTimeout(timer.current)
+    timer.current = window.setTimeout(onCancel, 30000)
+  }
+  useEffect(() => {
+    idle()
+    box.current?.focus()
+    return () => clearTimeout(timer.current)
+  }, [])
+  useEffect(() => {
+    if (err) setShake((n) => n + 1)
+  }, [err])
+  return (
+    <div className="pw-sheet" onPointerDown={idle} onKeyDown={idle}>
+      <form
+        className={`pw-card${shake ? (shake % 2 ? ' shake' : ' shake2') : ''}`}
+        onSubmit={(e) => {
+          e.preventDefault()
+          if (pw) onOk(pw)
+        }}
+      >
+        <h3>{t('Yönetici şifresi')}</h3>
+        <p>{t('Bu ekranda değişiklik yapmak için yönetici şifresi gerekir.')}</p>
+        <input ref={box} type="password" autoFocus autoComplete="off" value={pw} onChange={(e) => setPw(e.currentTarget.value)} placeholder={t('Şifre')} />
+        <div className="pw-err">{err}</div>
+        <div className="pw-actions">
+          <button type="button" onClick={onCancel}>
+            {t('Vazgeç')}
+          </button>
+          <button type="submit" className="primary" disabled={pending || !pw}>
+            {t('Onayla')}
+          </button>
+        </div>
+      </form>
     </div>
   )
 }

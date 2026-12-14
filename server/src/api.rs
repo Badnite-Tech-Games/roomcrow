@@ -28,7 +28,7 @@ use tokio::sync::Semaphore;
 /// Argon2 is memory-hard: bound concurrent hashes so a login flood cannot stall the hub.
 static HASHING: Semaphore = Semaphore::const_new(2);
 
-async fn blocking_hash<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> R<T> {
+pub(crate) async fn blocking_hash<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> R<T> {
     let permit = HASHING.acquire().await.map_err(|_| ApiError(StatusCode::SERVICE_UNAVAILABLE, "meşgul"))?;
     // The permit lives in the blocking task: a cancelled request cannot free it while Argon2 still runs.
     tokio::task::spawn_blocking(move || {
@@ -45,13 +45,17 @@ pub fn router(st: Shared) -> Router {
         .route("/api/auth/setup", post(setup))
         .route("/api/auth/login", post(login))
         .route("/api/auth/logout", post(logout))
+        .route("/api/auth/me", get(crate::users::me))
+        .route("/api/auth/password", post(crate::users::change_password))
+        .route("/api/users", get(crate::users::list).post(crate::users::create))
+        .route("/api/users/{id}", patch(crate::users::update).delete(crate::users::remove))
         .route("/api/rooms", get(rooms).post(room_create))
         .route("/api/rooms/{id}", patch(room_update).delete(room_delete))
         .route("/api/rooms/{id}/events", get(events).post(event_create))
         .route("/api/events/{id}", patch(event_update).delete(event_delete))
         .route("/api/look", get(look::general_get).put(look::general_put))
         .route("/api/rooms/{id}/look", get(look::room_get).put(look::room_put))
-        .route("/api/assets", post(look::asset_put))
+        .route("/api/assets", post(look::asset_put).layer(axum::extract::DefaultBodyLimit::max(look::VIDEO_MAX + 4096)))
         .route("/api/assets/{id}", get(look::asset_get))
         .route("/api/devices", get(devices))
         .route("/api/devices/{id}", patch(device_update).delete(device_delete))
@@ -59,17 +63,23 @@ pub fn router(st: Shared) -> Router {
         .route("/api/pair", post(pair))
         .route("/api/pending", get(pending))
         .route("/api/schedule", get(schedule))
+        .route("/api/schedule/summary", get(schedule_summary))
         .route("/api/command", post(command))
         .route("/api/audit", get(audit::list))
+        .route("/api/audit/export", get(audit::export))
         .route("/api/device/register", post(device_register))
         .route("/api/display/state", get(display_state_h))
         .route("/api/display/book", post(display_book))
         .route("/api/display/end", post(display_end))
         .route("/api/settings", get(branding::settings_get).put(branding::settings_put))
+        .route("/api/system/network", get(crate::system::network))
+        .route("/api/system/info", get(crate::system::info))
+        .route("/api/backup", get(crate::system::backup))
         .route("/api/branding/logo", get(branding::logo_get).put(branding::logo_put).delete(branding::logo_delete))
         .route("/ws/device", get(ws::device_ws))
         .route("/ws/admin", get(ws::admin_ws))
-        .with_state(st)
+        .with_state(st.clone())
+        .merge(crate::integrations::router(st))
 }
 
 // ---------- errors ----------
@@ -102,6 +112,10 @@ const NOT_FOUND: ApiError = ApiError(StatusCode::NOT_FOUND, "bulunamadı");
 /// A logged-in administrator. Carries the client address for the audit trail.
 pub struct Admin {
     pub ip: Option<IpAddr>,
+    pub user_id: i64,
+    pub username: String,
+    pub display_name: Option<String>,
+    pub role: String,
 }
 
 fn client_ip(parts: &Parts) -> Option<IpAddr> {
@@ -111,13 +125,16 @@ fn client_ip(parts: &Parts) -> Option<IpAddr> {
 impl FromRequestParts<Shared> for Admin {
     type Rejection = ApiError;
     async fn from_request_parts(parts: &mut Parts, st: &Shared) -> R<Self> {
-        if session_valid(st, &parts.headers).await? { Ok(Admin { ip: client_ip(parts) }) } else { Err(UNAUTHORIZED) }
+        match session_user(st, &parts.headers).await? {
+            Some(u) => Ok(Admin { ip: client_ip(parts), user_id: u.id, username: u.username, display_name: u.display_name, role: u.role }),
+            None => Err(UNAUTHORIZED),
+        }
     }
 }
 
 impl Admin {
     pub async fn log(&self, st: &Shared, action: &str, target: Option<&str>, detail: Value) {
-        record(st, "yönetici", self.ip, action, target, detail).await
+        record(st, &self.username, self.ip, action, target, detail).await
     }
 }
 
@@ -132,14 +149,30 @@ async fn limit(st: &Shared, ip: IpAddr, bucket: &'static str, max: u32, secs: u6
     Err(ApiError(StatusCode::TOO_MANY_REQUESTS, "çok fazla deneme, biraz bekleyin"))
 }
 
+#[derive(sqlx::FromRow)]
+pub struct SessionUser {
+    pub id: i64,
+    pub username: String,
+    pub display_name: Option<String>,
+    pub role: String,
+}
+
+/// The person behind the session cookie; None when there is no valid session or the account is off.
+pub async fn session_user(st: &Shared, h: &HeaderMap) -> R<Option<SessionUser>> {
+    let Some(t) = cookie(h, "rc_session") else { return Ok(None) };
+    let u = sqlx::query_as(
+        "SELECT u.id, u.username, u.display_name, u.role FROM sessions s JOIN users u ON u.id = s.user_id
+         WHERE s.token_hash = ? AND s.expires_at > ? AND u.active = 1",
+    )
+    .bind(sha256(&t))
+    .bind(now())
+    .fetch_optional(&st.db)
+    .await?;
+    Ok(u)
+}
+
 pub async fn session_valid(st: &Shared, h: &HeaderMap) -> R<bool> {
-    let Some(t) = cookie(h, "rc_session") else { return Ok(false) };
-    let hit: Option<i64> = sqlx::query_scalar("SELECT 1 FROM sessions WHERE token_hash = ? AND expires_at > ?")
-        .bind(sha256(&t))
-        .bind(now())
-        .fetch_optional(&st.db)
-        .await?;
-    Ok(hit.is_some())
+    Ok(session_user(st, h).await?.is_some())
 }
 
 fn cookie(h: &HeaderMap, name: &str) -> Option<String> {
@@ -197,6 +230,8 @@ async fn auth_status(State(st): State<Shared>, h: HeaderMap) -> R<Json<Value>> {
 struct SetupReq {
     code: String,
     password: String,
+    #[serde(default)]
+    username: Option<String>,
 }
 
 async fn setup(State(st): State<Shared>, ConnectInfo(addr): ConnectInfo<SocketAddr>, Json(r): Json<SetupReq>) -> R<Response> {
@@ -216,70 +251,81 @@ async fn setup(State(st): State<Shared>, ConnectInfo(addr): ConnectInfo<SocketAd
         }
         Some(_) => {}
     }
-    let hash = blocking_hash(move || {
-        let salt = SaltString::generate(&mut OsRng);
-        Argon2::default().hash_password(r.password.as_bytes(), &salt).map(|h| h.to_string())
-    })
-    .await
-    .and_then(|h| h.map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "şifre işlenemedi")));
-    let inserted = sqlx::query("INSERT INTO admin (id, password_hash) VALUES (1, ?) ON CONFLICT DO NOTHING")
-        .bind(hash?)
-        .execute(&st.db)
-        .await?
-        .rows_affected();
-    if inserted == 0 {
+    let username = crate::users::clean_username(r.username.as_deref().filter(|u| !u.trim().is_empty()).unwrap_or("admin"))?;
+    let hash = crate::users::hash(r.password).await?;
+    let inserted: Option<i64> = sqlx::query_scalar(
+        "INSERT INTO users (username, display_name, password_hash, role, created_at)
+         SELECT ?1, ?1, ?2, 'owner', ?3 WHERE NOT EXISTS (SELECT 1 FROM users) RETURNING id",
+    )
+    .bind(&username)
+    .bind(hash)
+    .bind(now())
+    .fetch_optional(&st.db)
+    .await?;
+    let Some(user_id) = inserted else {
         return Err(ApiError(StatusCode::CONFLICT, "kurulum zaten tamamlandı"));
-    }
+    };
     *st.setup_code.lock().unwrap() = None;
     let _ = std::fs::remove_file(st.data_dir.join("setup-code.txt"));
-    record(&st, "yönetici", Some(ip), "auth.setup", None, Value::Null).await;
-    new_session(&st).await
+    record(&st, &username, Some(ip), "auth.setup", None, Value::Null).await;
+    new_session(&st, user_id).await
 }
 
 #[derive(Deserialize)]
 struct LoginReq {
     password: String,
+    #[serde(default)]
+    username: Option<String>,
 }
 
 async fn login(State(st): State<Shared>, ConnectInfo(addr): ConnectInfo<SocketAddr>, Json(r): Json<LoginReq>) -> R<Response> {
     let ip = canonical(addr.ip());
     limit(&st, ip, "login", 10, 300).await?;
-    let stored: Option<String> = sqlx::query_scalar("SELECT password_hash FROM admin WHERE id = 1").fetch_optional(&st.db).await?;
-    let ok = match stored {
-        Some(h) => blocking_hash(move || {
-            PasswordHash::new(&h).is_ok_and(|ph| Argon2::default().verify_password(r.password.as_bytes(), &ph).is_ok())
-        })
-        .await?,
+    // Without a user name the only active account is meant (older clients, single-user setups).
+    let row: Option<(i64, String, String)> = match r.username.as_deref().map(str::trim).filter(|u| !u.is_empty()) {
+        Some(u) => sqlx::query_as("SELECT id, username, password_hash FROM users WHERE username = ? AND active = 1").bind(u).fetch_optional(&st.db).await?,
+        None => {
+            let mut all: Vec<(i64, String, String)> = sqlx::query_as("SELECT id, username, password_hash FROM users WHERE active = 1 LIMIT 2").fetch_all(&st.db).await?;
+            if all.len() == 1 { all.pop() } else { None }
+        }
+    };
+    let found = row.clone();
+    let ok = match row {
+        Some((_, _, h)) => crate::users::verify(h, r.password).await?,
         None => false,
     };
-    if !ok {
+    let Some((user_id, username, _)) = found.filter(|_| ok) else {
         record(&st, "anon", Some(ip), "auth.login_failed", None, Value::Null).await;
         // Slows password guessing from the LAN.
         tokio::time::sleep(Duration::from_millis(800)).await;
-        return Err(ApiError(StatusCode::UNAUTHORIZED, "şifre yanlış"));
-    }
-    record(&st, "yönetici", Some(ip), "auth.login", None, Value::Null).await;
-    new_session(&st).await
+        return Err(ApiError(StatusCode::UNAUTHORIZED, "kullanıcı adı ya da şifre yanlış"));
+    };
+    sqlx::query("UPDATE users SET last_login = ? WHERE id = ?").bind(now()).bind(user_id).execute(&st.db).await?;
+    record(&st, &username, Some(ip), "auth.login", None, Value::Null).await;
+    new_session(&st, user_id).await
 }
 
-async fn new_session(st: &Shared) -> R<Response> {
+async fn new_session(st: &Shared, user_id: i64) -> R<Response> {
     let t = random_token();
+    let days = branding::session_days(&st.db).await?;
     sqlx::query("DELETE FROM sessions WHERE expires_at < ?").bind(now()).execute(&st.db).await?;
-    sqlx::query("INSERT INTO sessions (token_hash, expires_at) VALUES (?, ?)")
+    sqlx::query("INSERT INTO sessions (token_hash, expires_at, user_id) VALUES (?, ?, ?)")
         .bind(sha256(&t))
-        .bind(now() + 30 * 86400)
+        .bind(now() + days * 86400)
+        .bind(user_id)
         .execute(&st.db)
         .await?;
     // Always Secure: TLS here, or a TLS proxy in front (--no-tls). Browsers still accept it on http://localhost.
-    let c = format!("rc_session={t}; Path=/; HttpOnly; SameSite=Strict; Max-Age=2592000; Secure");
+    let c = format!("rc_session={t}; Path=/; HttpOnly; SameSite=Strict; Max-Age={}; Secure", days * 86400);
     Ok(([(header::SET_COOKIE, c)], Json(json!({ "ok": true }))).into_response())
 }
 
 async fn logout(State(st): State<Shared>, ConnectInfo(addr): ConnectInfo<SocketAddr>, h: HeaderMap) -> R<Response> {
     if let Some(t) = cookie(&h, "rc_session") {
+        let who = session_user(&st, &h).await?;
         let n = sqlx::query("DELETE FROM sessions WHERE token_hash = ?").bind(sha256(&t)).execute(&st.db).await?.rows_affected();
         if n > 0 {
-            record(&st, "yönetici", Some(canonical(addr.ip())), "auth.logout", None, Value::Null).await;
+            record(&st, who.as_ref().map_or("?", |u| u.username.as_str()), Some(canonical(addr.ip())), "auth.logout", None, Value::Null).await;
         }
     }
     let c = "rc_session=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0";
@@ -294,7 +340,13 @@ struct Room {
     name: String,
     capacity: Option<i64>,
     floor: Option<String>,
+    #[serde(serialize_with = "raw_arr")]
+    wayfinding: Option<String>,
+    #[serde(serialize_with = "raw_arr")]
+    default_notices: Option<String>,
 }
+
+const ROOM_COLS: &str = "id, name, capacity, floor, wayfinding, default_notices";
 
 #[derive(Deserialize)]
 struct RoomReq {
@@ -302,10 +354,23 @@ struct RoomReq {
     capacity: Option<i64>,
     #[serde(default)]
     floor: Option<String>,
+    /// Absent = unchanged.
+    #[serde(default)]
+    wayfinding: Option<Vec<crate::presets::Way>>,
+    #[serde(default)]
+    default_notices: Option<Vec<String>>,
 }
 
 fn clean_floor(f: &Option<String>) -> Option<String> {
     f.as_deref().map(|s| s.trim().chars().take(40).collect::<String>()).filter(|s| !s.is_empty())
+}
+
+/// Wayfinding and default notices as JSON text; outer None = not sent, leave the column alone.
+#[allow(clippy::type_complexity)]
+fn room_extras(r: &RoomReq) -> R<(Option<Option<String>>, Option<Option<String>>)> {
+    let way = r.wayfinding.as_deref().map(crate::presets::wayfinding).transpose()?;
+    let defaults = r.default_notices.as_deref().map(crate::presets::notices).transpose()?;
+    Ok((way, defaults))
 }
 
 fn clean_name(s: &str) -> R<String> {
@@ -317,17 +382,20 @@ fn clean_name(s: &str) -> R<String> {
 }
 
 async fn rooms(_: Admin, State(st): State<Shared>) -> R<Json<Vec<Room>>> {
-    let rows = sqlx::query_as("SELECT id, name, capacity, floor FROM rooms ORDER BY floor COLLATE NOCASE, name COLLATE NOCASE").fetch_all(&st.db).await?;
+    let rows = sqlx::query_as(&format!("SELECT {ROOM_COLS} FROM rooms ORDER BY floor COLLATE NOCASE, name COLLATE NOCASE")).fetch_all(&st.db).await?;
     Ok(Json(rows))
 }
 
 async fn room_create(a: Admin, State(st): State<Shared>, Json(r): Json<RoomReq>) -> R<Json<Value>> {
     let name = clean_name(&r.name)?;
-    let id: i64 = sqlx::query_scalar("INSERT INTO rooms (name, capacity, floor, created_at) VALUES (?, ?, ?, ?) RETURNING id")
+    let (way, defaults) = room_extras(&r)?;
+    let id: i64 = sqlx::query_scalar("INSERT INTO rooms (name, capacity, floor, created_at, wayfinding, default_notices) VALUES (?, ?, ?, ?, ?, ?) RETURNING id")
         .bind(&name)
         .bind(r.capacity.filter(|c| *c > 0))
         .bind(clean_floor(&r.floor))
         .bind(now())
+        .bind(way.flatten())
+        .bind(defaults.flatten())
         .fetch_one(&st.db)
         .await?;
     a.log(&st, "room.create", Some(&id.to_string()), json!({ "name": name, "capacity": r.capacity })).await;
@@ -336,10 +404,18 @@ async fn room_create(a: Admin, State(st): State<Shared>, Json(r): Json<RoomReq>)
 }
 
 async fn room_update(a: Admin, State(st): State<Shared>, Path(id): Path<i64>, Json(r): Json<RoomReq>) -> R<Json<Value>> {
-    let n = sqlx::query("UPDATE rooms SET name = ?, capacity = ?, floor = ? WHERE id = ?")
+    let (way, defaults) = room_extras(&r)?;
+    let n = sqlx::query(
+        "UPDATE rooms SET name = ?1, capacity = ?2, floor = ?3,
+           wayfinding = CASE WHEN ?4 THEN ?5 ELSE wayfinding END, default_notices = CASE WHEN ?6 THEN ?7 ELSE default_notices END WHERE id = ?8",
+    )
         .bind(clean_name(&r.name)?)
         .bind(r.capacity.filter(|c| *c > 0))
         .bind(clean_floor(&r.floor))
+        .bind(way.is_some())
+        .bind(way.flatten())
+        .bind(defaults.is_some())
+        .bind(defaults.flatten())
         .bind(id)
         .execute(&st.db)
         .await?
@@ -367,7 +443,7 @@ async fn room_delete(a: Admin, State(st): State<Shared>, Path(id): Path<i64>) ->
 
 // ---------- events ----------
 
-const EVENT_COLS: &str = "id, title, organizer, starts_at, ends_at, logo, agenda";
+const EVENT_COLS: &str = "id, title, organizer, starts_at, ends_at, logo, agenda, speakers, notices, classification, show_agenda, timeline, notice_note";
 
 #[derive(Serialize, sqlx::FromRow)]
 struct Event {
@@ -379,6 +455,21 @@ struct Event {
     logo: Option<i64>,
     #[serde(serialize_with = "raw_json")]
     agenda: Option<String>,
+    #[serde(serialize_with = "raw_arr")]
+    speakers: Option<String>,
+    #[serde(serialize_with = "raw_arr")]
+    notices: Option<String>,
+    classification: Option<String>,
+    show_agenda: bool,
+    /// Clock-time programme [{t, title}] (the door "agenda"; `agenda` above is the timed speaker slots).
+    #[serde(serialize_with = "raw_arr")]
+    timeline: Option<String>,
+    notice_note: Option<String>,
+}
+
+/// Like `raw_json` but an empty column is `[]`.
+fn raw_arr<S: serde::Serializer>(v: &Option<String>, s: S) -> Result<S::Ok, S::Error> {
+    v.as_deref().and_then(|t| serde_json::from_str::<Value>(t).ok()).unwrap_or(json!([])).serialize(s)
 }
 
 /// Agenda is stored as JSON text and sent as JSON.
@@ -405,6 +496,62 @@ struct EventReq {
     logo: Option<i64>,
     #[serde(default)]
     agenda: Option<Vec<Slot>>,
+    // Notice fields: absent = unchanged; empty list / "" = cleared.
+    #[serde(default)]
+    speakers: Option<Vec<String>>,
+    #[serde(default)]
+    notices: Option<Vec<String>>,
+    #[serde(default)]
+    classification: Option<String>,
+    #[serde(default)]
+    show_agenda: Option<bool>,
+    #[serde(default)]
+    timeline: Option<Vec<crate::presets::TimelineItem>>,
+    #[serde(default)]
+    notice_note: Option<String>,
+}
+
+type Col = Option<Option<String>>;
+struct NoticeCols {
+    speakers: Col,
+    notices: Col,
+    classification: Col,
+    timeline: Col,
+    note: Col,
+}
+
+fn notice_cols(r: &EventReq) -> R<NoticeCols> {
+    use crate::presets as p;
+    Ok(NoticeCols {
+        speakers: r.speakers.as_deref().map(p::speakers).transpose()?,
+        notices: r.notices.as_deref().map(p::notices).transpose()?,
+        classification: r.classification.as_deref().map(p::classification).transpose()?,
+        timeline: r.timeline.as_deref().map(p::timeline).transpose()?,
+        note: r.notice_note.as_deref().map(p::note).transpose()?,
+    })
+}
+
+async fn write_notice_cols(st: &Shared, id: i64, c: NoticeCols, show: Option<bool>) -> R<()> {
+    sqlx::query(
+        "UPDATE events SET speakers = CASE WHEN ?2 THEN ?3 ELSE speakers END, notices = CASE WHEN ?4 THEN ?5 ELSE notices END,
+           classification = CASE WHEN ?6 THEN ?7 ELSE classification END, show_agenda = COALESCE(?8, show_agenda),
+           timeline = CASE WHEN ?9 THEN ?10 ELSE timeline END, notice_note = CASE WHEN ?11 THEN ?12 ELSE notice_note END WHERE id = ?1",
+    )
+    .bind(id)
+    .bind(c.speakers.is_some())
+    .bind(c.speakers.flatten())
+    .bind(c.notices.is_some())
+    .bind(c.notices.flatten())
+    .bind(c.classification.is_some())
+    .bind(c.classification.flatten())
+    .bind(show)
+    .bind(c.timeline.is_some())
+    .bind(c.timeline.flatten())
+    .bind(c.note.is_some())
+    .bind(c.note.flatten())
+    .execute(&st.db)
+    .await?;
+    Ok(())
 }
 
 /// Validated optional fields of an event: organizer, logo, agenda as JSON text.
@@ -480,15 +627,20 @@ async fn insert_event(st: &Shared, room: i64, title: &str, organizer: Option<&st
 async fn event_create(a: Admin, State(st): State<Shared>, Path(room): Path<i64>, Json(r): Json<EventReq>) -> R<Json<Value>> {
     let title = clean_name(&r.title)?;
     let (organizer, logo, agenda) = event_extras(&st, &r).await?;
+    let cols = notice_cols(&r)?;
     let id = insert_event(&st, room, &title, organizer.as_deref(), r.starts_at, r.ends_at, (logo, agenda.as_deref())).await?;
+    write_notice_cols(&st, id, cols, r.show_agenda).await?;
+    notify_room(&st, room).await;
     let detail = json!({ "room": room, "title": title, "starts_at": r.starts_at, "ends_at": r.ends_at });
     a.log(&st, "event.create", Some(&id.to_string()), detail).await;
+    crate::integrations::emit_booking(&st, "booking.created", id);
     Ok(Json(json!({ "id": id })))
 }
 
 async fn event_update(a: Admin, State(st): State<Shared>, Path(id): Path<i64>, Json(r): Json<EventReq>) -> R<Json<Value>> {
     let title = clean_name(&r.title)?;
     let (organizer, logo, agenda) = event_extras(&st, &r).await?;
+    let cols = notice_cols(&r)?;
     let (start, end) = (r.starts_at, r.ends_at);
     let in_range = |t: i64| (946_684_800..4_102_444_800).contains(&t);
     if !in_range(start) || !in_range(end) || end <= start || end - start > 24 * 3600 {
@@ -517,9 +669,11 @@ async fn event_update(a: Admin, State(st): State<Shared>, Path(id): Path<i64>, J
             return Err(if exists == 0 { NOT_FOUND } else { ApiError(StatusCode::CONFLICT, "bu saatte oda dolu") });
         }
     };
+    write_notice_cols(&st, id, cols, r.show_agenda).await?;
     let detail = json!({ "room": room, "title": title, "starts_at": start, "ends_at": end });
     a.log(&st, "event.update", Some(&id.to_string()), detail).await;
     notify_room(&st, room).await;
+    crate::integrations::emit_booking(&st, "booking.updated", id);
     Ok(Json(json!({ "ok": true })))
 }
 
@@ -529,6 +683,7 @@ async fn event_delete(a: Admin, State(st): State<Shared>, Path(id): Path<i64>) -
     let (room, title) = row.ok_or(NOT_FOUND)?;
     a.log(&st, "event.delete", Some(&id.to_string()), json!({ "room": room, "title": title })).await;
     notify_room(&st, room).await;
+    crate::integrations::emit(&st, "booking.cancelled", json!({ "event": { "id": id, "title": title }, "room": { "id": room } }));
     Ok(Json(json!({ "ok": true })))
 }
 
@@ -690,12 +845,46 @@ struct ScheduleEvent {
     ev: Event,
 }
 
-/// Every room's meetings in a window (at most 8 days), for the day and week views.
-async fn schedule(_: Admin, State(st): State<Shared>, axum::extract::Query(q): axum::extract::Query<ScheduleQ>) -> R<Json<Vec<ScheduleEvent>>> {
-    if q.to <= q.from || q.to - q.from > 8 * 86400 {
-        return Err(bad("bitiş başlangıçtan sonra ve en fazla 24 saat içinde olmalı"));
+#[derive(Deserialize)]
+struct SummaryQ {
+    from: i64,
+    to: i64,
+    /// Minutes east of UTC of the viewer; decides which calendar day a meeting falls on.
+    #[serde(default)]
+    tz_offset_min: i64,
+}
+
+#[derive(Serialize, sqlx::FromRow)]
+struct SummaryRow {
+    day: String,
+    room_id: i64,
+    n: i64,
+    minutes: i64,
+}
+
+/// Meetings per day and room (by the viewer's local date), for the year heat-map.
+async fn schedule_summary(_: Admin, State(st): State<Shared>, axum::extract::Query(q): axum::extract::Query<SummaryQ>) -> R<Json<Vec<SummaryRow>>> {
+    if q.to <= q.from || q.to - q.from > 400 * 86400 || q.tz_offset_min.abs() > 24 * 60 {
+        return Err(bad("geçersiz aralık"));
     }
-    let rows = sqlx::query_as(&format!("SELECT room_id, {EVENT_COLS} FROM events WHERE starts_at < ?2 AND ends_at > ?1 ORDER BY starts_at LIMIT 2000"))
+    let rows = sqlx::query_as(
+        "SELECT date(starts_at + ?3 * 60, 'unixepoch') AS day, room_id, COUNT(*) AS n, CAST(SUM(ends_at - starts_at) / 60 AS INTEGER) AS minutes
+         FROM events WHERE starts_at >= ?1 AND starts_at < ?2 GROUP BY day, room_id ORDER BY day",
+    )
+    .bind(q.from)
+    .bind(q.to)
+    .bind(q.tz_offset_min)
+    .fetch_all(&st.db)
+    .await?;
+    Ok(Json(rows))
+}
+
+/// Every room's meetings in a window (at most 400 days, 5000 rows), for the calendar views.
+async fn schedule(_: Admin, State(st): State<Shared>, axum::extract::Query(q): axum::extract::Query<ScheduleQ>) -> R<Json<Vec<ScheduleEvent>>> {
+    if q.to <= q.from || q.to - q.from > 400 * 86400 {
+        return Err(bad("bitiş başlangıçtan sonra ve en fazla 400 gün içinde olmalı"));
+    }
+    let rows = sqlx::query_as(&format!("SELECT room_id, {EVENT_COLS} FROM events WHERE starts_at < ?2 AND ends_at > ?1 ORDER BY starts_at LIMIT 5000"))
         .bind(q.from)
         .bind(q.to)
         .fetch_all(&st.db)
@@ -844,7 +1033,7 @@ async fn display_state(st: &Shared, id: &str) -> R<Value> {
     }
 
     let room: Option<Room> = match d.room_id {
-        Some(r) => sqlx::query_as("SELECT id, name, capacity FROM rooms WHERE id = ?").bind(r).fetch_optional(&st.db).await?,
+        Some(r) => sqlx::query_as(&format!("SELECT {ROOM_COLS} FROM rooms WHERE id = ?")).bind(r).fetch_optional(&st.db).await?,
         None => None,
     };
     // Current and upcoming first, so past meetings can never push them out of the limit.
@@ -874,7 +1063,9 @@ async fn display_state(st: &Shared, id: &str) -> R<Value> {
         "room": room,
         "events": events,
         "override": d.override_msg,
+        "lock": crate::branding::screen_lock(&st.db).await?,
         "branding": branding::payload(st).await?,
+        "wifi": branding::wifi(&st.db).await?,
         "look": look::for_room(&st.db, room.as_ref().map(|r| r.id)).await?,
         "now": t,
     }))
@@ -892,10 +1083,38 @@ async fn device_room(st: &Shared, id: &str) -> R<i64> {
 #[derive(Deserialize)]
 struct BookReq {
     minutes: i64,
+    #[serde(default)]
+    password: Option<String>,
+}
+
+/// Changes made on the door screen itself need the administrator password (unless switched off in Settings).
+async fn require_admin_pw(st: &Shared, d: &Device, pw: Option<String>) -> R<()> {
+    if !crate::branding::screen_lock(&st.db).await? {
+        return Ok(());
+    }
+    let pw = pw.filter(|p| !p.is_empty()).ok_or(ApiError(StatusCode::FORBIDDEN, "yönetici şifresi gerekli"))?;
+    let ip = d.ip.map(canonical).unwrap_or(IpAddr::from([0, 0, 0, 0]));
+    limit(st, ip, "screenpw", 10, 300).await?;
+    // Any active owner or administrator password unlocks the screen.
+    let hashes: Vec<String> = sqlx::query_scalar("SELECT password_hash FROM users WHERE active = 1 AND role IN ('owner', 'admin')").fetch_all(&st.db).await?;
+    let mut ok = false;
+    for h in hashes {
+        if crate::users::verify(h, pw.clone()).await? {
+            ok = true;
+            break;
+        }
+    }
+    if !ok {
+        record(st, &format!("ekran:{}", d.name), d.ip, "device.password_failed", Some(&d.id), Value::Null).await;
+        tokio::time::sleep(Duration::from_millis(800)).await;
+        return Err(ApiError(StatusCode::FORBIDDEN, "yönetici şifresi yanlış"));
+    }
+    Ok(())
 }
 
 async fn display_book(d: Device, State(st): State<Shared>, Json(r): Json<BookReq>) -> R<Json<Value>> {
     let id = &d.id;
+    require_admin_pw(&st, &d, r.password.clone()).await?;
     if ![15, 30, 45, 60, 90, 120].contains(&r.minutes) {
         return Err(bad("geçersiz süre"));
     }
@@ -907,16 +1126,20 @@ async fn display_book(d: Device, State(st): State<Shared>, Json(r): Json<BookReq
     let eid = insert_event(&st, room, title, None, start, start + r.minutes * 60, (None, None)).await?;
     let detail = json!({ "room": room, "minutes": r.minutes });
     record(&st, &format!("ekran:{}", d.name), d.ip, "event.book", Some(&eid.to_string()), detail).await;
+    crate::integrations::emit_booking(&st, "booking.created", eid);
     Ok(Json(json!({ "id": eid })))
 }
 
 #[derive(Deserialize)]
 struct EndReq {
     event_id: i64,
+    #[serde(default)]
+    password: Option<String>,
 }
 
 async fn display_end(d: Device, State(st): State<Shared>, Json(r): Json<EndReq>) -> R<Json<Value>> {
     let id = &d.id;
+    require_admin_pw(&st, &d, r.password.clone()).await?;
     let room = device_room(&st, id).await?;
     let t = now();
     // Only the meeting the door shows, and only while it is running. The room is free from now on;
@@ -934,6 +1157,7 @@ async fn display_end(d: Device, State(st): State<Shared>, Json(r): Json<EndReq>)
         return Err(NOT_FOUND);
     }
     record(&st, &format!("ekran:{}", d.name), d.ip, "event.end_early", Some(&r.event_id.to_string()), json!({ "room": room })).await;
+    crate::integrations::emit_booking(&st, "booking.updated", r.event_id);
     notify_room(&st, room).await;
     Ok(Json(json!({ "ok": true })))
 }

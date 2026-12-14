@@ -61,10 +61,16 @@ pub async fn payload(st: &Shared) -> R<Value> {
         "logo_mono": get(&st.db, "logo_mono").await?.as_deref() != Some("0"),
         "display_lang": display_lang(&st.db).await?,
         "weather": weather,
+        "cfg": cfg_public(&st.db).await?,
     }))
 }
 
 /// Language of the door screens: "tr" (default) or "en".
+/// On unless switched off: changes made on the door screen need the administrator password.
+pub async fn screen_lock(db: &sqlx::SqlitePool) -> Result<bool, sqlx::Error> {
+    Ok(get(db, "screen_lock").await?.as_deref() != Some("0"))
+}
+
 pub async fn display_lang(db: &sqlx::SqlitePool) -> R<&'static str> {
     Ok(if get(db, "display_lang").await?.as_deref() == Some("en") { "en" } else { "tr" })
 }
@@ -72,6 +78,8 @@ pub async fn display_lang(db: &sqlx::SqlitePool) -> R<&'static str> {
 pub async fn settings_get(_: Admin, State(st): State<Shared>) -> R<Json<Value>> {
     let mut v = payload(&st).await?;
     v["city"] = json!(get(&st.db, "city").await?);
+    v["screen_lock"] = json!(screen_lock(&st.db).await?);
+    v["cfg"] = cfg_all(&st.db).await?;
     Ok(Json(v))
 }
 
@@ -79,8 +87,14 @@ pub async fn settings_get(_: Admin, State(st): State<Shared>) -> R<Json<Value>> 
 pub struct SettingsReq {
     company: Option<String>,
     city: Option<String>,
-    logo_mono: bool,
+    #[serde(default)]
+    logo_mono: Option<bool>,
     display_lang: Option<String>,
+    #[serde(default)]
+    screen_lock: Option<bool>,
+    /// Everything in `EXTRA`, validated in `put_extra`.
+    #[serde(flatten)]
+    extra: serde_json::Map<String, Value>,
 }
 
 fn clean(s: Option<String>) -> R<Option<String>> {
@@ -91,8 +105,11 @@ fn clean(s: Option<String>) -> R<Option<String>> {
 }
 
 pub async fn settings_put(a: Admin, State(st): State<Shared>, Json(r): Json<SettingsReq>) -> R<Json<Value>> {
-    let company = clean(r.company)?;
-    let city = clean(r.city)?;
+    // Absent company/city keep their value (a null or empty string clears it).
+    let company_sent = r.company.is_some();
+    let city_sent = r.city.is_some();
+    let company = if company_sent { clean(r.company)? } else { get(&st.db, "company").await? };
+    let city = if city_sent { clean(r.city)? } else { get(&st.db, "city").await? };
     let display_lang = match r.display_lang.as_deref() {
         None => None,
         Some(l @ ("tr" | "en")) => Some(l),
@@ -116,7 +133,12 @@ pub async fn settings_put(a: Admin, State(st): State<Shared>, Json(r): Json<Sett
         _ => None,
     };
     set(&st.db, "company", company.as_deref()).await?;
-    set(&st.db, "logo_mono", Some(if r.logo_mono { "1" } else { "0" })).await?;
+    if let Some(m) = r.logo_mono {
+        set(&st.db, "logo_mono", Some(if m { "1" } else { "0" })).await?;
+    }
+    if let Some(on) = r.screen_lock {
+        set(&st.db, "screen_lock", Some(if on { "1" } else { "0" })).await?;
+    }
     if let Some(l) = display_lang {
         set(&st.db, "display_lang", Some(l)).await?;
     }
@@ -131,7 +153,8 @@ pub async fn settings_put(a: Admin, State(st): State<Shared>, Json(r): Json<Sett
         *st.weather.lock().unwrap() = None;
         refresh_weather(&st).await;
     }
-    let detail = json!({ "company": company, "city": city, "logo_mono": r.logo_mono, "display_lang": display_lang });
+    let keys = put_extra(&a, &st, r.extra).await?;
+    let detail = json!({ "company": company, "city": city, "logo_mono": r.logo_mono, "display_lang": display_lang, "keys": keys });
     a.log(&st, "settings.update", None, detail).await;
     st.hub.refresh_all();
     settings_get(a, State(st)).await
@@ -270,4 +293,149 @@ async fn refresh_weather(st: &Shared) {
     if changed {
         st.hub.refresh_all();
     }
+}
+
+// ---------- extra settings (General, Network, Security, Wi-Fi, door defaults, data) ----------
+
+/// Accepted keys of PUT /api/settings besides company, city, logo_mono, display_lang, screen_lock.
+const EXTRA: &[&str] = &[
+    "tz", "date_fmt", "time_fmt", "week_start", "wifi_ssid", "wifi_password", "wifi_show", "default_notices", "quick_minutes",
+    "work_start", "work_end", "audit_keep_days", "events_keep_days", "session_days", "listen_addr", "allow_nets",
+];
+
+async fn text_or(db: &SqlitePool, key: &str, default: &str) -> Result<String, sqlx::Error> {
+    Ok(get(db, key).await?.unwrap_or_else(|| default.to_string()))
+}
+
+async fn int_or(db: &SqlitePool, key: &str, default: i64) -> Result<i64, sqlx::Error> {
+    Ok(get(db, key).await?.and_then(|v| v.parse().ok()).unwrap_or(default))
+}
+
+pub async fn session_days(db: &SqlitePool) -> Result<i64, sqlx::Error> {
+    int_or(db, "session_days", 30).await
+}
+
+pub async fn audit_keep_days(db: &SqlitePool) -> i64 {
+    int_or(db, "audit_keep_days", 90).await.unwrap_or(90)
+}
+
+pub async fn events_keep_days(db: &SqlitePool) -> i64 {
+    int_or(db, "events_keep_days", 0).await.unwrap_or(0)
+}
+
+/// Guest Wi-Fi for the door screens; None unless shown on doors and an SSID exists.
+pub async fn wifi(db: &SqlitePool) -> R<Value> {
+    let ssid = get(db, "wifi_ssid").await?.filter(|s| !s.is_empty());
+    Ok(match (ssid, get(db, "wifi_show").await?.as_deref() == Some("1")) {
+        (Some(ssid), true) => json!({ "ssid": ssid, "password": get(db, "wifi_password").await?.unwrap_or_default() }),
+        _ => Value::Null,
+    })
+}
+
+fn json_list(v: Option<String>) -> Value {
+    v.and_then(|t| serde_json::from_str::<Value>(&t).ok()).unwrap_or(json!([]))
+}
+
+/// Door-relevant defaults; part of the display's branding block.
+async fn cfg_public(db: &SqlitePool) -> R<Value> {
+    Ok(json!({
+        "tz": text_or(db, "tz", "").await?,
+        "date_fmt": text_or(db, "date_fmt", "dmy").await?,
+        "time_fmt": text_or(db, "time_fmt", "24").await?,
+        "week_start": text_or(db, "week_start", "mon").await?,
+        "work_start": text_or(db, "work_start", "08:00").await?,
+        "work_end": text_or(db, "work_end", "20:00").await?,
+        "quick_minutes": int_or(db, "quick_minutes", 30).await?,
+        "default_notices": json_list(get(db, "default_notices").await?),
+    }))
+}
+
+/// Every extra setting with its default, for the Settings page.
+async fn cfg_all(db: &SqlitePool) -> R<Value> {
+    let mut v = cfg_public(db).await?;
+    v["wifi_ssid"] = json!(text_or(db, "wifi_ssid", "").await?);
+    v["wifi_password"] = json!(text_or(db, "wifi_password", "").await?);
+    v["wifi_show"] = json!(get(db, "wifi_show").await?.as_deref() == Some("1"));
+    v["audit_keep_days"] = json!(audit_keep_days(db).await);
+    v["events_keep_days"] = json!(events_keep_days(db).await);
+    v["session_days"] = json!(session_days(db).await?);
+    v["listen_addr"] = json!(text_or(db, "listen_addr", "").await?);
+    v["allow_nets"] = json_list(get(db, "allow_nets").await?);
+    Ok(v)
+}
+
+fn one_of(v: &Value, allowed: &[&str]) -> R<String> {
+    v.as_str().filter(|s| allowed.contains(s)).map(String::from).ok_or(bad("geçersiz değer"))
+}
+
+fn int_in(v: &Value, lo: i64, hi: i64) -> R<String> {
+    v.as_i64().filter(|n| (lo..=hi).contains(n)).map(|n| n.to_string()).ok_or(bad("sayı aralık dışında"))
+}
+
+fn hhmm(v: &Value) -> R<String> {
+    let s = v.as_str().unwrap_or("");
+    let ok = s.len() == 5 && s.as_bytes()[2] == b':' && s[..2].parse::<u8>().is_ok_and(|h| h < 24) && s[3..].parse::<u8>().is_ok_and(|m| m < 60);
+    if ok { Ok(s.to_string()) } else { Err(bad("saat SS:DD olmalı")) }
+}
+
+fn text(v: &Value, max: usize) -> R<String> {
+    let s = v.as_str().ok_or(bad("metin olmalı"))?.trim();
+    if s.chars().count() > max || s.chars().any(char::is_control) {
+        return Err(bad("çok uzun ya da geçersiz karakter"));
+    }
+    Ok(s.to_string())
+}
+
+/// Validates and stores the extra keys; returns the changed key names. Empty text resets a key to its default.
+async fn put_extra(a: &Admin, st: &Shared, m: serde_json::Map<String, Value>) -> R<Vec<String>> {
+    let mut out: Vec<(String, Option<String>)> = vec![];
+    for (k, v) in &m {
+        if !EXTRA.contains(&k.as_str()) {
+            return Err(bad("bilinmeyen ayar"));
+        }
+        let val = match k.as_str() {
+            "tz" => {
+                let s = text(v, 40)?;
+                if !s.is_empty() && s.parse::<chrono_tz::Tz>().is_err() {
+                    return Err(bad("geçersiz saat dilimi"));
+                }
+                s
+            }
+            "date_fmt" => one_of(v, &["dmy", "mdy", "ymd"])?,
+            "time_fmt" => one_of(v, &["24", "12"])?,
+            "week_start" => one_of(v, &["mon", "sun", "sat"])?,
+            "wifi_ssid" => text(v, 32)?,
+            "wifi_password" => text(v, 63)?,
+            "wifi_show" => if v.as_bool().ok_or(bad("açık/kapalı olmalı"))? { "1" } else { "0" }.to_string(),
+            "default_notices" => {
+                let list: Vec<String> = serde_json::from_value(v.clone()).map_err(|_| bad("geçersiz duyuru"))?;
+                crate::presets::notices(&list)?.unwrap_or_default()
+            }
+            "quick_minutes" => {
+                let n = int_in(v, 15, 120)?;
+                one_of(&json!(n), &["15", "30", "45", "60", "90", "120"])?
+            }
+            "work_start" | "work_end" => hhmm(v)?,
+            "audit_keep_days" => int_in(v, 7, 3650)?,
+            "events_keep_days" => if v.as_i64() == Some(0) { "0".into() } else { int_in(v, 30, 3650)? },
+            "session_days" => int_in(v, 1, 90)?,
+            "listen_addr" => crate::system::validate_bind(&text(v, 45)?)?.unwrap_or_default(),
+            "allow_nets" => {
+                let list: Vec<String> = serde_json::from_value(v.clone()).map_err(|_| bad("geçersiz ağ"))?;
+                crate::system::validate_allow(&list, a.ip)?
+            }
+            _ => unreachable!(),
+        };
+        out.push((k.clone(), Some(val).filter(|s| !s.is_empty())));
+    }
+    let pick = |key: &str| out.iter().find(|(k, _)| k == key).map(|(_, v)| v.clone());
+    let start = match pick("work_start") { Some(v) => v, None => get(&st.db, "work_start").await? };
+    let end = match pick("work_end") { Some(v) => v, None => get(&st.db, "work_end").await? };
+    if start.as_deref().unwrap_or("08:00") >= end.as_deref().unwrap_or("20:00") {
+        return Err(bad("mesai bitişi başlangıçtan sonra olmalı"));
+    }
+    for (k, v) in &out {
+        set(&st.db, k, v.as_deref()).await?;
+    }
+    Ok(out.into_iter().map(|(k, _)| k).collect())
 }

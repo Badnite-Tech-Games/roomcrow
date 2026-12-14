@@ -26,7 +26,14 @@ export async function api<T = any>(path: string, opts: { method?: string; body?:
 
 export const wsUrl = (p: string) => `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}${p}`
 
-export type Room = { id: number; name: string; capacity: number | null; floor: string | null }
+export type Room = {
+  id: number
+  name: string
+  capacity: number | null
+  floor: string | null
+  wayfinding?: { k: string; a: string }[]
+  default_notices?: string[]
+}
 export type Pending = { id: string; platform: string; code: string; expires: number; created_at: number }
 export type Slot = { m: number; who: string; topic?: string | null }
 export type Ev = {
@@ -37,6 +44,14 @@ export type Ev = {
   ends_at: number
   logo?: number | null
   agenda?: Slot[] | null
+  speakers?: string[]
+  /** preset keys, timed ones as 'catering@12:30' */
+  notices?: string[]
+  classification?: string | null
+  show_agenda?: boolean
+  /** clock-time programme (the door agenda); `agenda` above is the timed speaker slots */
+  timeline?: { t: string; title: string }[]
+  notice_note?: string | null
 }
 export type SchedEv = Ev & { room_id: number }
 /** Door-screen appearance; mirrors server/src/look.rs. */
@@ -46,6 +61,8 @@ export type Look = {
   busy: string
   style: 'gradient' | 'solid'
   bg: number | null
+  /** Set by the server: `bg` is a video. */
+  bg_video: boolean
   tint: number
   clock: boolean
   date: boolean
@@ -59,6 +76,20 @@ export type Look = {
   m_organizer: boolean
   m_logo: boolean
   m_speakers: boolean
+  layout: 'classic' | 'centered' | 'minimal' | 'split'
+  font_scale: 's' | 'm' | 'l' | 'xl'
+  font: 'system' | 'rounded' | 'serif' | 'mono' | 'condensed'
+  h24: boolean
+  seconds: boolean
+  company: boolean
+  next: boolean
+  ring: boolean
+  upcoming_n: number
+  align: 'left' | 'center' | 'right'
+  radius: 'sharp' | 'soft' | 'round'
+  lbl_free: string
+  lbl_soon: string
+  lbl_busy: string
 }
 export const DEFAULT_LOOK: Look = {
   free: '#178a42',
@@ -66,6 +97,7 @@ export const DEFAULT_LOOK: Look = {
   busy: '#d02b20',
   style: 'gradient',
   bg: null,
+  bg_video: false,
   tint: 70,
   clock: true,
   date: true,
@@ -79,6 +111,20 @@ export const DEFAULT_LOOK: Look = {
   m_organizer: true,
   m_logo: true,
   m_speakers: true,
+  layout: 'classic',
+  font_scale: 'm',
+  font: 'system',
+  h24: true,
+  seconds: false,
+  company: true,
+  next: true,
+  ring: true,
+  upcoming_n: 3,
+  align: 'left',
+  radius: 'soft',
+  lbl_free: '',
+  lbl_soon: '',
+  lbl_busy: '',
 }
 export type Health = {
   v?: string
@@ -91,6 +137,10 @@ export type Health = {
   chg?: boolean | null
   err?: string | null
   errs?: number
+  os?: string
+  model?: string
+  app?: string
+  ip?: string
 }
 export type DeviceRow = {
   id: string

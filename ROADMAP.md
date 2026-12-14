@@ -117,3 +117,11 @@ aarch64, Android .apk), v1.0.0.
 - **No-show release:** free the room if nobody checks in; extend a running meeting from the door.
 - **Private meetings:** show "Busy" instead of the title.
 - **Usage report:** utilisation per room, CSV export.
+
+## Built in 0.3
+
+Users and roles, schedule views (day to year), filterable activity log with CSV export,
+integrations (calendar feed, booking by email, webhooks, API keys, CSV), one-tap door notices,
+speakers and agenda, wayfinding, classification markings (TR / NATO), video backgrounds,
+listen-address setting, password reset (`--reset-password`), Android kiosk lock, TR/EN glossary.
+Not verified on real hardware: live IMAP/SMTP, Android device-owner mode, video playback.

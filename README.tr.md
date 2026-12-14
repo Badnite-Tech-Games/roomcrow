@@ -4,9 +4,11 @@
 <p align="center">Kendi ağınızda çalışan toplantı odası kapı ekranları. Tek küçük sunucu, ekran olarak herhangi bir eski tablet;<br>bulut yok, lisans anahtarı yok, ekran başına ücret yok. Ücretsiz ve açık kaynak, <a href="https://badnite.tech/software/tr/">badnite.tech</a> tarafından.</p>
 <p align="center"><a href="https://github.com/Badnite-Tech-Games/roomcrow/releases/latest"><b>İndir</b></a> · <a href="https://badnite.tech/software/tr/#roomcrow">Web sitesi</a> · <a href="README.md">English</a></p>
 
-![Kapı ekranı: oda dolu, kalan süre, sıradaki toplantı](docs/screenshots/tr/display-busy.png)
+![Kapı ekranı: oda dolu, kalan süre, sıradaki toplantı](docs/screenshots/tr/door-busy.jpg)
 
 ## Ne işe yarar
+
+0.3 ile yeni: kullanıcılar ve roller, program görünümleri (gün–yıl), süzülebilir kayıtlar, entegrasyonlar (takvim bağlantısı, e-posta ile rezervasyon, web kancaları, API anahtarları, CSV), tek tıkla kapı duyuruları, konuşmacı ve gündem, yön tabelası, gizlilik dereceleri, video arka plan, Android kiosk kilidi, şifre sıfırlama.
 
 Her toplantı odasının kapısındaki tablet, koridorun öbür ucundan okunacak şekilde odanın
 **müsait** (yeşil), **birazdan dolu** (turuncu, 15 dakika içinde) ya da **dolu** (kırmızı)
@@ -51,33 +53,37 @@ yapılabilir, süren toplantı erken bitirilebilir. Her şey tek bir web panelin
 
 ## Ekran görüntüleri
 
-| Müsait | Yeni ekran eşleştirme |
+| Kapı ekranı: dolu | Gizlilik dereceli toplantı |
 |---|---|
-| ![Müsait](docs/screenshots/tr/display-free.png) | ![Eşleştirme](docs/screenshots/tr/display-pairing.png) |
+| ![Kapı ekranı: dolu](docs/screenshots/tr/door-busy.jpg) | ![Gizlilik dereceli toplantı](docs/screenshots/tr/door-classified.jpg) |
 
-| Durum panosu | Denetim kaydı |
+| Kapı ekranı: müsait | Genel bakış |
 |---|---|
-| ![Durum](docs/screenshots/tr/admin-health.png) | ![Kayıtlar](docs/screenshots/tr/admin-logs.png) |
+| ![Kapı ekranı: müsait](docs/screenshots/tr/door-free.jpg) | ![Genel bakış](docs/screenshots/tr/panel-dashboard.jpg) |
 
-| Canlı önizlemeli ekranlar | Ekran ayarları ve komutlar |
+| Program: hafta | Program: ay |
 |---|---|
-| ![Ekranlar](docs/screenshots/tr/admin-devices.png) | ![Ekran ayrıntısı](docs/screenshots/tr/admin-inspector.png) |
+| ![Program: hafta](docs/screenshots/tr/panel-schedule-week.jpg) | ![Program: ay](docs/screenshots/tr/panel-schedule-month.jpg) |
 
-| Odalar ve takvim | Ayarlar: şirket adı ve logo, hava durumu |
+| Toplantı: konuşmacı, duyuru | Ekranlar |
 |---|---|
-| ![Odalar](docs/screenshots/tr/admin-rooms.png) | ![Ayarlar](docs/screenshots/tr/admin-settings.png) |
+| ![Toplantı: konuşmacı, duyuru](docs/screenshots/tr/panel-event-editor.jpg) | ![Ekranlar](docs/screenshots/tr/panel-screens.jpg) |
 
-| Logolu ve konuşmacılı toplantı | Canlı önizlemeli kapı ekranı görünümü |
+| Odalar, yön tabelası | Kayıtlar |
 |---|---|
-| ![Toplantı](docs/screenshots/tr/admin-event.png) | ![Görünüm](docs/screenshots/tr/admin-look.png) |
+| ![Odalar, yön tabelası](docs/screenshots/tr/panel-rooms.jpg) | ![Kayıtlar](docs/screenshots/tr/panel-activity-log.jpg) |
 
-| Logolu giriş sayfası | TLS parmak izi ve Hakkında |
+| Entegrasyonlar | Kullanıcılar ve roller |
 |---|---|
-| ![Giriş](docs/screenshots/tr/admin-login.png) | ![Hakkında](docs/screenshots/tr/admin-about.png) |
+| ![Entegrasyonlar](docs/screenshots/tr/panel-integrations.jpg) | ![Kullanıcılar ve roller](docs/screenshots/tr/panel-users.jpg) |
 
-<p align="center"><img src="docs/screenshots/tr/display-portrait.png" width="300" alt="Dikey kapı ekranı"></p>
+| Ayarlar: ağ | Giriş |
+|---|---|
+| ![Ayarlar: ağ](docs/screenshots/tr/panel-settings-network.jpg) | ![Giriş](docs/screenshots/tr/panel-login.jpg) |
 
-Ekran görüntülerindeki veriler örnektir.
+<p align="center"><img src="docs/screenshots/apk-setup.png" width="220" alt="Android"> <img src="docs/screenshots/apk-offline.png" width="220" alt="Android"></p>
+
+Veriler örnektir. Ayrıntılı rehberler: [Kurulum ve yönetici rehberi](docs/GUIDE.tr.md) · [English guide](docs/GUIDE.md) · [API](docs/API.md).
 
 ## Kurulum
 
@@ -180,6 +186,8 @@ Yönetici olarak ya da `sudo` ile `roomcrow --uninstall`. Veriler silinmez.
 | `--allow <CIDR>` | | özel ağlar | Bağlanabilecek ağlar; birden fazla verilebilir |
 | `--tls-cert`, `--tls-key` | | kendinden imzalı | Kurum CA'nızdan PEM sertifika ve anahtar |
 | `--no-tls` | | kapalı | Yalnız 127.0.0.1'de düz HTTP; aynı makinedeki TLS ters vekili için |
+| `--bind <ADRES>` | `ROOMCROW_BIND` | ayar | Dinleme adresi; Ayarlar'daki seçimi geçersiz kılar |
+| `--reset-password [KULLANICI]` | | | Sahibe (ya da KULLANICI'ya) yeni rastgele şifre verir, tüm oturumları kapatır |
 | `--no-mdns` | | kapalı | Sunucuyu ağda duyurma |
 | `--log` | `ROOMCROW_LOG` | `info` | `error`, `warn`, `info` ya da `debug` |
 | `--install`, `--uninstall` | | | Windows servisi ya da systemd birimi |

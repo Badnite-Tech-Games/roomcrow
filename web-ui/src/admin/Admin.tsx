@@ -1,15 +1,20 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Activity, ArrowRight, CalendarDays, DoorOpen, Lock, LogOut, MonitorSmartphone, ScrollText, Settings2 } from 'lucide-react'
+import { Activity, ArrowRight, Plug, CalendarDays, KeyRound, Users, DoorOpen, Lock, LogOut, MonitorSmartphone, ScrollText, Settings2 } from 'lucide-react'
 import { api, ApiError, wsUrl, type DeviceRow, type Look, type Pending, type Room } from '../api'
 import { AppearanceEditor } from './Appearance'
 import { getLang, setLang, t, type Lang } from '../i18n'
 import { DevicesPage } from './Devices'
 import { HealthPage, issues } from './Health'
+import { IntegrationsPage } from './Integrations'
 import { LogsPage } from './Logs'
 import { RoomsPage } from './Rooms'
+import { SettingsPage } from './SettingsPage'
 import { SchedulePage } from './Schedule'
+import { PwInput } from './PwInput'
+import { PasswordSheet, roleName, UsersPage } from './Users'
 
 type Auth = { setup_needed: boolean; logged_in: boolean }
+export type Me = { id: number; username: string; display_name: string | null; role: string; perms: string[] }
 type Info = { version: string; tls: boolean; pin: string | null; company: string | null; logo: number | null }
 
 // The company's own name and logo replace Roomcrow's in the panel; "About" always names the maker.
@@ -22,8 +27,16 @@ const brandName = (info: Info | null) => info?.company || 'Roomcrow'
 
 export default function Admin() {
   const [auth, setAuth] = useState<Auth | null>(null)
-  const check = useCallback(() => api<Auth>('/api/auth/status').then(setAuth), [])
+  const check = useCallback(
+    () =>
+      api<Auth>('/api/auth/status').then(async (a) => {
+        setMe(a.logged_in ? await api<Me>('/api/auth/me').catch(() => null) : null)
+        setAuth(a)
+      }),
+    [],
+  )
   const [info, setInfo] = useState<Info | null>(null)
+  const [me, setMe] = useState<Me | null>(null)
   const loadInfo = useCallback(() => api<Info>('/api/info').then(setInfo).catch(() => {}), [])
   useEffect(() => {
     loadInfo()
@@ -42,6 +55,7 @@ export default function Admin() {
   if (down)
     return (
       <div className="auth-bg">
+      <div className="auth-lang"><LangSwitch /></div>
         <div className="auth-card">
           <h1>{t('Sunucuya ulaşılamıyor')}</h1>
           <button className="btn primary wide" onClick={retry}>
@@ -51,14 +65,37 @@ export default function Admin() {
       </div>
     )
   if (!auth) return null
+  if (auth.logged_in && !me) return null
   if (!auth.logged_in) return <AuthScreen setup={auth.setup_needed} onDone={check} info={info} />
-  return <Shell onLogout={() => api('/api/auth/logout', { body: {} }).then(check)} onAuthLost={check} info={info} onBrand={loadInfo} />
+  return <Shell me={me!} onLogout={() => api('/api/auth/logout', { body: {} }).then(check)} onAuthLost={check} info={info} onBrand={loadInfo} />
+}
+
+/** TR/EN switch shown on every screen; reloads so every string re-renders. */
+export function LangSwitch() {
+  return (
+    <div className="lang-switch" role="group" aria-label="Language">
+      {(['tr', 'en'] as Lang[]).map((l) => (
+        <button
+          key={l}
+          className={getLang() === l ? 'on' : ''}
+          onClick={() => {
+            if (getLang() === l) return
+            setLang(l, true)
+            location.reload()
+          }}
+        >
+          {l.toUpperCase()}
+        </button>
+      ))}
+    </div>
+  )
 }
 
 function AuthScreen({ setup, onDone, info }: { setup: boolean; onDone: () => void; info: Info | null }) {
   // The Windows installer opens the panel as /#setup=CODE; the fragment never leaves the browser.
   const [prefilled] = useState(() => (/^#setup=([A-Za-z0-9]{8})$/.exec(location.hash) ?? [])[1] ?? '')
   const [code, setCode] = useState(prefilled)
+  const [user, setUser] = useState(() => localStorage.getItem('rc_user') ?? '')
   const codeNeeded = !prefilled
   const [pw, setPw] = useState('')
   const [pw2, setPw2] = useState('')
@@ -72,7 +109,8 @@ function AuthScreen({ setup, onDone, info }: { setup: boolean; onDone: () => voi
     setBusy(true)
     setErr('')
     try {
-      await api(setup ? '/api/auth/setup' : '/api/auth/login', { body: setup ? { code, password: pw } : { password: pw } })
+      await api(setup ? '/api/auth/setup' : '/api/auth/login', { body: setup ? { code, password: pw, username: user || undefined } : { password: pw, username: user || undefined } })
+      if (user) localStorage.setItem('rc_user', user)
       if (prefilled) history.replaceState(null, '', location.pathname)
       onDone()
     } catch (e) {
@@ -87,23 +125,32 @@ function AuthScreen({ setup, onDone, info }: { setup: boolean; onDone: () => voi
 
   return (
     <div className="auth-bg">
+      <div className="auth-lang"><LangSwitch /></div>
       <form className={`auth-card${shake ? ' shake' : ''}`} onSubmit={submit} onAnimationEnd={() => setShake(false)}>
         <Brand info={info} className="auth-icon" />
         <h1>{setup ? t('Hoş geldiniz') : brandName(info)}</h1>
         <p className="muted">
-          {setup ? (codeNeeded ? t('Sunucu konsolundaki kurulum kodunu girin ve bir yönetici şifresi belirleyin.') : t('Yönetici şifresi belirleyin. Başka bir şey gerekmez.')) : t('Devam etmek için yönetici şifresini girin.')}
+          {setup ? (codeNeeded ? t('Sunucu konsolundaki kurulum kodunu girin ve bir yönetici şifresi belirleyin.') : t('Başlamak için bir yönetici şifresi belirleyin.')) : t('Devam etmek için kullanıcı adınızı ve şifrenizi girin.')}
         </p>
         {setup && codeNeeded && (
           <input className="field mono" placeholder={t('Kurulum kodu')} value={code} onChange={(e) => setCode(e.target.value)} autoFocus maxLength={8} />
         )}
+        <input
+          className="field"
+          placeholder={setup ? t('Kullanıcı adı (boş bırakılırsa: admin)') : t('Kullanıcı adı')}
+          value={user}
+          onChange={(e) => setUser(e.target.value)}
+          autoCapitalize="none"
+          autoComplete="username"
+          autoFocus={!setup && !user}
+        />
         <div className="field-wrap">
-          <input
+          <PwInput
             className="field"
-            type="password"
             placeholder={setup ? t('Yeni şifre (en az 8 karakter)') : t('Şifre')}
             value={pw}
             onChange={(e) => setPw(e.target.value)}
-            autoFocus={!setup || !codeNeeded}
+            autoFocus={(!setup && !!user) || (setup && !codeNeeded)}
             autoComplete={setup ? 'new-password' : 'current-password'}
           />
           {!setup && (
@@ -114,7 +161,7 @@ function AuthScreen({ setup, onDone, info }: { setup: boolean; onDone: () => voi
         </div>
         {setup && (
           <>
-            <input className="field" type="password" placeholder={t('Şifre tekrar')} value={pw2} onChange={(e) => setPw2(e.target.value)} autoComplete="new-password" />
+            <PwInput className="field" placeholder={t('Şifre tekrar')} value={pw2} onChange={(e) => setPw2(e.target.value)} autoComplete="new-password" />
             <button className="btn primary wide" disabled={busy || !code || pw.length < 8}>
               {t('Devam')}
             </button>
@@ -123,23 +170,34 @@ function AuthScreen({ setup, onDone, info }: { setup: boolean; onDone: () => voi
         <div className="auth-err" role="alert">
           {err}
         </div>
+        {!setup && (
+          <details className="forgot">
+            <summary>{t('Şifremi unuttum')}</summary>
+            <p>{t('Sunucunun kurulu olduğu bilgisayarda şu komutu çalıştırın; sahip hesabına yeni bir şifre verir ve tüm oturumları kapatır:')}</p>
+            <code>roomcrow --reset-password</code>
+            <p className="muted">{t('Belirli bir kullanıcı için: roomcrow --reset-password kullanıcıadı. Windows\'ta komutu yönetici olarak açılan PowerShell\'de, kurulum klasöründe çalıştırın.')}</p>
+          </details>
+        )}
       </form>
     </div>
   )
 }
 
-export type Page = 'health' | 'schedule' | 'devices' | 'rooms' | 'logs' | 'settings'
+export type Page = 'health' | 'schedule' | 'devices' | 'rooms' | 'logs' | 'integrations' | 'users' | 'settings'
 
 export type Data = {
   rooms: Room[]
   devices: DeviceRow[]
   pending: Pending[]
+  me: Me
+  can: (perm: string) => boolean
   tick: number
   reload: () => void
   toast: (msg: string) => void
 }
 
-function Shell({ onLogout, onAuthLost, info, onBrand }: { onLogout: () => void; onAuthLost: () => void; info: Info | null; onBrand: () => void }) {
+function Shell({ onLogout, onAuthLost, info, onBrand, me }: { onLogout: () => void; onAuthLost: () => void; info: Info | null; onBrand: () => void; me: Me }) {
+  const [pwSheet, setPwSheet] = useState(false)
   const [page, setPage] = useState<Page>(() => (location.pathname === '/pair' ? 'devices' : 'health'))
   const [focus, setFocus] = useState<string | null>(null)
   const [rooms, setRooms] = useState<Room[]>([])
@@ -198,17 +256,21 @@ function Shell({ onLogout, onAuthLost, info, onBrand }: { onLogout: () => void; 
     }
   }, [reload, pairCode])
 
-  const data: Data = { rooms, devices, pending, tick, reload, toast }
+  const can = (p: string) => me.perms.includes(p)
+  const data: Data = { rooms, devices, pending, me, can, tick, reload, toast }
   const online = devices.filter((d) => d.online).length
   const attention = devices.filter((d) => issues(d).length > 0).length
   const nav: [Page, string, React.ReactNode, string?][] = [
-    ['health', t('Durum'), <Activity size={16} />, attention ? String(attention) : undefined],
+    ['health', t('Genel bakış'), <Activity size={16} />, attention ? String(attention) : undefined],
     ['schedule', t('Program'), <CalendarDays size={16} />],
     ['devices', t('Ekranlar'), <MonitorSmartphone size={16} />, pending.length ? `${online}/${devices.length} +${pending.length}` : `${online}/${devices.length}`],
     ['rooms', t('Odalar'), <DoorOpen size={16} />, String(rooms.length)],
     ['logs', t('Kayıtlar'), <ScrollText size={16} />],
+    ['integrations', t('Entegrasyonlar'), <Plug size={16} />],
+    ['users', t('Kullanıcılar'), <Users size={16} />],
     ['settings', t('Ayarlar'), <Settings2 size={16} />],
   ]
+  const allowed: Record<Page, string> = { health: 'read', schedule: 'read', devices: 'read', rooms: 'read', logs: 'logs', integrations: 'integrations', users: 'users', settings: 'settings' }
 
   return (
     <div className="app">
@@ -218,7 +280,7 @@ function Shell({ onLogout, onAuthLost, info, onBrand }: { onLogout: () => void; 
           <span>{brandName(info)}</span>
         </div>
         <nav>
-          {nav.map(([id, label, icon, badge]) => (
+          {nav.filter(([id]) => can(allowed[id])).map(([id, label, icon, badge]) => (
             <button key={id} className={`nav-item${page === id ? ' active' : ''}`} onClick={() => setPage(id)}>
               {icon}
               <span>{label}</span>
@@ -226,6 +288,20 @@ function Shell({ onLogout, onAuthLost, info, onBrand }: { onLogout: () => void; 
             </button>
           ))}
         </nav>
+        <LangSwitch />
+        <div className="who">
+          <i className="avatar">{(me.display_name || me.username).slice(0, 1).toUpperCase()}</i>
+          <span>
+            {me.display_name || me.username}
+            <small className="muted">{roleName(me.role)}</small>
+          </span>
+          <button className="icon-btn" aria-label={t('Şifremi değiştir')} title={t('Şifremi değiştir')} onClick={() => setPwSheet(true)}>
+            <KeyRound size={15} />
+          </button>
+          <button className="icon-btn" aria-label={t('Oturumu kapat')} title={t('Oturumu kapat')} onClick={onLogout}>
+            <LogOut size={15} />
+          </button>
+        </div>
         <div className={`live-dot${live ? ' on' : ''}`}>{live ? t('Canlı bağlantı') : t('Yeniden bağlanıyor…')}</div>
       </aside>
 
@@ -242,246 +318,13 @@ function Shell({ onLogout, onAuthLost, info, onBrand }: { onLogout: () => void; 
       {page === 'schedule' && <SchedulePage data={data} />}
       {page === 'devices' && <DevicesPage key={focus ?? ''} data={data} initialPairCode={pairCode} initialSelected={focus} />}
       {page === 'logs' && <LogsPage data={data} />}
+      {page === 'integrations' && <IntegrationsPage data={data} />}
+      {page === 'users' && <UsersPage data={data} me={me} />}
       {page === 'rooms' && <RoomsPage data={data} />}
       {page === 'settings' && <SettingsPage onLogout={onLogout} toast={toast} info={info} onBrand={onBrand} />}
 
+      {pwSheet && <PasswordSheet onClose={() => setPwSheet(false)} onDone={() => (setPwSheet(false), onAuthLost())} />}
       {toastMsg && <div className="toast">{toastMsg}</div>}
     </div>
-  )
-}
-
-type Settings = { company: string | null; city: string | null; logo: number | null; logo_mono: boolean; display_lang: Lang; weather: { temp: number } | null }
-
-function SettingsPage({ onLogout, toast, info, onBrand }: { onLogout: () => void; toast: (m: string) => void; info: Info | null; onBrand: () => void }) {
-  const [cfg, setCfg] = useState<Settings | null>(null)
-  const [look, setLook] = useState<Look | null>(null)
-  const [company, setCompany] = useState('')
-  const [city, setCity] = useState('')
-  const fileRef = useRef<HTMLInputElement>(null)
-
-  const apply = (c: Settings) => {
-    if (cfg && (c.company !== cfg.company || c.logo !== cfg.logo)) onBrand()
-    setCfg(c)
-    setCompany(c.company ?? '')
-    setCity(c.city ?? '')
-  }
-  useEffect(() => {
-    api<Settings>('/api/settings').then(apply).catch((e) => toast(e.message))
-    api<Look>('/api/look').then(setLook).catch((e) => toast(e.message))
-  }, [])
-
-  // shortcut: sends every field, so two changes within one round trip can undo each other; fine for one admin.
-  const save = (patch: Partial<{ company: string; city: string; logo_mono: boolean; display_lang: Lang }>) =>
-    api<Settings>('/api/settings', {
-      method: 'PUT',
-      body: { company, city, logo_mono: cfg?.logo_mono ?? true, display_lang: cfg?.display_lang ?? 'tr', ...patch },
-    })
-      .then(apply)
-      .catch((e) => {
-        toast(e.message)
-        if (cfg) apply(cfg)
-      })
-
-  const upload = async (f: File) => {
-    const r = await fetch('/api/branding/logo', { method: 'PUT', headers: { 'Content-Type': f.type }, body: f })
-    const d = await r.json().catch(() => ({}))
-    if (!r.ok) return toast(t(d.error ?? 'Yüklenemedi'))
-    setCfg((c) => c && { ...c, logo: d.logo })
-    onBrand()
-  }
-
-  const blurSave = (value: string, saved: string | null | undefined, key: 'company' | 'city') => {
-    if (value.trim() !== (saved ?? '')) save({ [key]: value })
-  }
-
-  return (
-    <main className="main">
-      <header className="toolbar">
-        <h1>{t('Ayarlar')}</h1>
-      </header>
-      <div className="content narrow">
-        <h2 className="group-title">{t('Dil')}</h2>
-        <div className="group">
-          <label className="row">
-            <span>{t('Panel')}</span>
-            <select
-              className="popup"
-              value={getLang()}
-              onChange={(e) => {
-                setLang(e.target.value as Lang, true)
-                location.reload()
-              }}
-            >
-              <option value="tr">Türkçe</option>
-              <option value="en">English</option>
-            </select>
-          </label>
-          <label className="row">
-            <span>{t('Kapı ekranları')}</span>
-            <select className="popup" value={cfg?.display_lang ?? 'tr'} disabled={!cfg} onChange={(e) => save({ display_lang: e.target.value as Lang })}>
-              <option value="tr">Türkçe</option>
-              <option value="en">English</option>
-            </select>
-          </label>
-        </div>
-        <p className="group-foot">{t('Panel dili bu tarayıcıda saklanır. Kapı ekranları dili hemen alır.')}</p>
-
-        <h2 className="group-title">{t('Görünüm')}</h2>
-        <div className="group">
-          <label className="row">
-            <span>{t('Şirket adı')}</span>
-            <input
-              className="inline-input"
-              placeholder={t('İsteğe bağlı')}
-              value={company}
-              onChange={(e) => setCompany(e.target.value)}
-              onBlur={() => blurSave(company, cfg?.company, 'company')}
-              onKeyDown={(e) => e.key === 'Enter' && (e.target as HTMLInputElement).blur()}
-            />
-          </label>
-          <div className="row">
-            <span>Logo</span>
-            {cfg?.logo && (
-              <span className="logo-preview">
-                <img className={cfg.logo_mono ? 'mono' : ''} src={`/api/branding/logo?v=${cfg.logo}`} alt="" />
-              </span>
-            )}
-            <input
-              ref={fileRef}
-              type="file"
-              hidden
-              accept="image/png,image/jpeg,image/webp,image/svg+xml"
-              onChange={(e) => {
-                const f = e.target.files?.[0]
-                if (f) upload(f).catch(() => toast(t('Yüklenemedi')))
-                e.target.value = ''
-              }}
-            />
-            {cfg?.logo && (
-              <button
-                className="btn small"
-                onClick={() =>
-                  api('/api/branding/logo', { method: 'DELETE' })
-                    .then(() => {
-                      setCfg((c) => c && { ...c, logo: null })
-                      onBrand()
-                    })
-                    .catch((e) => toast(e.message))
-                }
-              >
-                {t('Kaldır')}
-              </button>
-            )}
-            <button className="btn small" onClick={() => fileRef.current?.click()}>
-              {cfg?.logo ? t('Değiştir') : t('Yükle')}
-            </button>
-          </div>
-          <label className="row">
-            <span>{t('Logoyu beyaz göster')}</span>
-            <input type="checkbox" className="switch" checked={cfg?.logo_mono ?? true} onChange={(e) => save({ logo_mono: e.target.checked })} />
-          </label>
-        </div>
-        <p className="group-foot">{t('Şirket adı ve logo, ekranların üst şeridinde ve yönetim panelinde Roomcrow yerine görünür. Beyaz gösterim yalnız ekranlarda uygulanır, renkli zeminde en iyi sonucu verir.')}</p>
-
-        <h2 className="group-title">{t('Kapı ekranı görünümü')}</h2>
-        {look && cfg && (
-          <AppearanceEditor
-            value={look}
-            toast={toast}
-            branding={{ company: cfg.company, logo: cfg.logo, logo_mono: cfg.logo_mono, weather: null }}
-            onSave={(l) => api<Look>('/api/look', { method: 'PUT', body: l }).catch((e) => toast(e.message))}
-          />
-        )}
-        <p className="group-foot">{t('Tüm odalar için geçerlidir. Bir odaya kendi görünümünü Odalar sayfasından verebilirsiniz.')}</p>
-
-        <h2 className="group-title">{t('Hava durumu')}</h2>
-        <div className="group">
-          <label className="row">
-            <span>{t('Şehir')}</span>
-            <input
-              className="inline-input"
-              placeholder={t('Kapalı')}
-              value={city}
-              onChange={(e) => setCity(e.target.value)}
-              onBlur={() => blurSave(city, cfg?.city, 'city')}
-              onKeyDown={(e) => e.key === 'Enter' && (e.target as HTMLInputElement).blur()}
-            />
-          </label>
-          {cfg?.city && (
-            <div className="row">
-              <span>{t('Şu an')}</span>
-              <span className="muted">{cfg.weather ? `${cfg.weather.temp}°` : t('Veri bekleniyor…')}</span>
-            </div>
-          )}
-        </div>
-        <p className="group-foot">{t("Veri Open-Meteo'dan 15 dakikada bir alınır. Sunucunun internete çıkışı yoksa ekranda gösterilmez.")}</p>
-
-        <h2 className="group-title">{t('Bağlantı güvenliği')}</h2>
-        <div className="group">
-          <div className="row">
-            <span>
-              <Lock size={15} /> {t('Şifreleme')}
-            </span>
-            <span className={info?.tls ? 'ok-text' : 'danger-text'}>
-              {info ? (info.tls ? (info.pin ? t('TLS · kendinden imzalı sertifika') : t('TLS · kurum sertifikası')) : t('KAPALI')) : '—'}
-            </span>
-          </div>
-          {info?.pin && (
-            <div className="row stack">
-              <span>{t('Sertifika parmak izi (SPKI)')}</span>
-              <code className="pin" onClick={() => navigator.clipboard?.writeText(info.pin!).then(() => toast(t('Kopyalandı')))}>
-                {info.pin}
-              </code>
-            </div>
-          )}
-        </div>
-        <p className="group-foot">
-          {t(
-            "Ekranlar bu parmak izini mDNS üzerinden alıp sabitler; Linux kiosk Chromium'u --ignore-certificate-errors-spki-list ile açar. Tarayıcıların uyarı göstermemesi için kurum sertifikanızı --tls-cert ve --tls-key ile verebilirsiniz.",
-          )}
-        </p>
-
-        <h2 className="group-title">{t('Sunucu')}</h2>
-        <div className="group">
-          <div className="row">
-            <span>{t('Sürüm')}</span>
-            <span className="muted">{info?.version ?? '—'}</span>
-          </div>
-          <div className="row">
-            <span>{t('Adres')}</span>
-            <span className="muted mono">{location.host}</span>
-          </div>
-          <div className="row">
-            <span>{t('Ekran adresi')}</span>
-            <span className="muted mono">{location.origin}/display</span>
-          </div>
-        </div>
-        <p className="group-foot">{t('Ekranlar sunucuyu yerel ağda _roomcrow._tcp ile kendiliğinden bulur.')}</p>
-
-        <h2 className="group-title">{t('Hakkında')}</h2>
-        <div className="group about">
-          <div className="row stack">
-            <span>
-              <img src="/icon.svg" alt="" /> <b>Roomcrow</b> {info?.version ?? ''}
-            </span>
-            <span className="muted">{t('Toplantı odası kapı ekranları. Ücretsiz ve açık kaynak, MIT lisansı.')}</span>
-          </div>
-          <a className="row button" href="https://badnite.tech" target="_blank" rel="noopener noreferrer">
-            <span>{t('Geliştiren')}</span>
-            <img className="maker" src="/badnite-tech.svg" alt="Badnite Tech" />
-          </a>
-          <a className="row button" href="https://github.com/Badnite-Tech-Games/roomcrow" target="_blank" rel="noopener noreferrer">
-            <span>{t('Kaynak kodu ve sürümler')}</span>
-            <span className="muted">GitHub</span>
-          </a>
-        </div>
-
-        <div className="group">
-          <button className="row button danger" onClick={onLogout}>
-            <LogOut size={16} /> {t('Oturumu kapat')}
-          </button>
-        </div>
-      </div>
-    </main>
   )
 }

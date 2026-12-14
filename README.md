@@ -4,9 +4,11 @@
 <p align="center">Meeting-room door displays for your own network. One small server, any old tablet as a screen,<br>no cloud, no licence keys, no per-screen fees. Free and open source, by <a href="https://badnite.tech/software/">badnite.tech</a>.</p>
 <p align="center"><a href="https://github.com/Badnite-Tech-Games/roomcrow/releases/latest"><b>Download</b></a> · <a href="https://badnite.tech/software/#roomcrow">Website</a> · <a href="README.tr.md">Türkçe</a></p>
 
-![Door screen: room busy, time left, next meeting](docs/screenshots/display-busy.png)
+![Door screen: room busy, time left, next meeting](docs/screenshots/en/door-busy.jpg)
 
 ## What it does
+
+New in 0.3: users and roles, schedule views (day to year), filterable activity log, integrations (calendar feed, booking by email, webhooks, API keys, CSV), one-tap door notices, speakers and agenda, wayfinding, classification markings, video backgrounds, Android kiosk lock, password reset.
 
 A tablet next to each meeting-room door shows, from across the corridor, whether the room is
 **free** (green), **about to be taken** (amber, within 15 minutes) or **busy** (red), how long is
@@ -49,33 +51,37 @@ right at the door. Everything is managed from one web panel.
 
 ## Screenshots
 
-| Free | Pairing a new screen |
+| Door screen: busy | Classified meeting |
 |---|---|
-| ![Free](docs/screenshots/display-free.png) | ![Pairing](docs/screenshots/display-pairing.png) |
+| ![Door screen: busy](docs/screenshots/en/door-busy.jpg) | ![Classified meeting](docs/screenshots/en/door-classified.jpg) |
 
-| Status board | Audit log |
+| Door screen: free | Overview |
 |---|---|
-| ![Status board](docs/screenshots/admin-health.png) | ![Audit log](docs/screenshots/admin-logs.png) |
+| ![Door screen: free](docs/screenshots/en/door-free.jpg) | ![Overview](docs/screenshots/en/panel-dashboard.jpg) |
 
-| Screens with live previews | Screen settings and commands |
+| Schedule: week | Schedule: month |
 |---|---|
-| ![Screens](docs/screenshots/admin-devices.png) | ![Inspector](docs/screenshots/admin-inspector.png) |
+| ![Schedule: week](docs/screenshots/en/panel-schedule-week.jpg) | ![Schedule: month](docs/screenshots/en/panel-schedule-month.jpg) |
 
-| Rooms and calendar | Settings: your name and logo, weather |
+| Meeting: speakers, notices | Screens |
 |---|---|
-| ![Rooms](docs/screenshots/admin-rooms.png) | ![Settings](docs/screenshots/admin-settings.png) |
+| ![Meeting: speakers, notices](docs/screenshots/en/panel-event-editor.jpg) | ![Screens](docs/screenshots/en/panel-screens.jpg) |
 
-| Meeting with logo and speakers | Door screen look with live preview |
+| Rooms, wayfinding | Activity log |
 |---|---|
-| ![Meeting](docs/screenshots/admin-event.png) | ![Look](docs/screenshots/admin-look.png) |
+| ![Rooms, wayfinding](docs/screenshots/en/panel-rooms.jpg) | ![Activity log](docs/screenshots/en/panel-activity-log.jpg) |
 
-| Sign-in with your logo | TLS fingerprint and About |
+| Integrations | Users and roles |
 |---|---|
-| ![Sign-in](docs/screenshots/admin-login.png) | ![About](docs/screenshots/admin-about.png) |
+| ![Integrations](docs/screenshots/en/panel-integrations.jpg) | ![Users and roles](docs/screenshots/en/panel-users.jpg) |
 
-<p align="center"><img src="docs/screenshots/display-portrait.png" width="300" alt="Portrait door screen"></p>
+| Settings: network | Sign-in |
+|---|---|
+| ![Settings: network](docs/screenshots/en/panel-settings-network.jpg) | ![Sign-in](docs/screenshots/en/panel-login.jpg) |
 
-The screenshots use example data. The [Turkish README](README.tr.md) shows the Turkish interface.
+<p align="center"><img src="docs/screenshots/apk-setup.png" width="220" alt="Android"> <img src="docs/screenshots/apk-offline.png" width="220" alt="Android"></p>
+
+Example data. Detailed guides: [Install and admin guide](docs/GUIDE.md) · [Türkçe rehber](docs/GUIDE.tr.md) · [API](docs/API.md). The [Turkish README](README.tr.md) shows the Turkish interface.
 
 ## Install
 
@@ -123,8 +129,8 @@ The installer copies the program to `/usr/local/bin/roomcrow` and writes a harde
 
 1. Open `https://<server>:8787` in a browser. The certificate is self-signed, so the browser
    warns once; continue, or use your own certificate (see [Security](#security)).
-2. Choose an admin password of at least 8 characters. A browser on the server machine itself needs
-   no setup code; from another computer, enter the code from the server console or `setup-code.txt`.
+2. Choose an admin password of at least 8 characters. Enter the setup code from the server console or
+   `setup-code.txt`; it is always required.
 3. **Settings**: language, company name, logo, city for the weather. Name and logo replace
    Roomcrow's on the screens, the sign-in page and the panel; **About** always shows the version
    and the project.
@@ -181,6 +187,8 @@ Run `roomcrow --uninstall` as Administrator or with `sudo`. Data is kept.
 | `--allow <CIDR>` | | private ranges | Networks allowed to connect; repeat for more |
 | `--tls-cert`, `--tls-key` | | self-signed | PEM certificate and key from your own CA |
 | `--no-tls` | | off | Plain HTTP on 127.0.0.1 only, for a TLS proxy on the same machine |
+| `--bind <ADDR>` | `ROOMCROW_BIND` | setting | Listen address; overrides the one chosen in Settings |
+| `--reset-password [USER]` | | | Set a new random password for the owner (or USER) and end all sessions |
 | `--no-mdns` | | off | Do not announce the server on the network |
 | `--log` | `ROOMCROW_LOG` | `info` | `error`, `warn`, `info` or `debug` |
 | `--install`, `--uninstall` | | | Windows service or systemd unit |

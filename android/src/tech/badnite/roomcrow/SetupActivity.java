@@ -10,6 +10,7 @@ import android.net.wifi.WifiManager;
 import android.os.Bundle;
 import android.text.InputType;
 import android.view.View;
+import android.view.ViewGroup;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.LinearLayout;
@@ -19,6 +20,7 @@ import android.widget.Toast;
 
 import java.net.InetAddress;
 import java.util.ArrayDeque;
+import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.Map;
 
@@ -32,6 +34,7 @@ public class SetupActivity extends Activity {
     private TextView status;
     private final ArrayDeque<NsdServiceInfo> queue = new ArrayDeque<>();
     private final HashSet<String> seen = new HashSet<>();
+    private final HashSet<String> shown = new HashSet<>();
     private boolean resolving;
 
     @Override
@@ -56,33 +59,58 @@ public class SetupActivity extends Activity {
         finish();
     }
 
-    private void build() {
-        ScrollView sv = new ScrollView(this);
-        sv.setBackgroundColor(Ui.BG);
-        LinearLayout root = new LinearLayout(this);
-        root.setOrientation(LinearLayout.VERTICAL);
-        int pad = Ui.dp(this, 24);
-        root.setPadding(pad, pad, pad, pad);
-        sv.addView(root);
+    private static final class Found {
+        String name, host, path; int port;
+    }
+    private final ArrayList<Found> found = new ArrayList<>();
+    private String typed = "";
+    private TextView foundLbl;
 
-        root.addView(Ui.text(this, "Roomcrow Screen", 28, Color.WHITE));
-        status = Ui.text(this, "Searching for servers on the network...", 15, Color.GRAY);
-        root.addView(status, Ui.lp(this, 6));
+    @Override
+    public void onConfigurationChanged(android.content.res.Configuration c) {
+        super.onConfigurationChanged(c);
+        if (list != null) { build(); for (Found f : found) card(f); }
+    }
+
+    private void build() {
+        getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        boolean wide = getResources().getConfiguration().orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE;
+        int pad = Ui.dp(this, wide ? 28 : 22);
+
+        // header: logo, title, subtitle, searching indicator
+        LinearLayout head = new LinearLayout(this);
+        head.setOrientation(LinearLayout.VERTICAL);
+        head.addView(Ui.logo(this, wide ? 84 : 72));
+        head.addView(Ui.text(this, "Roomcrow Screen", 30, Ui.TEXT), Ui.lp(this, 16));
+        ((TextView) head.getChildAt(1)).setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        head.addView(Ui.text(this, "Connect this display to your Roomcrow server.", 16, Ui.MUTED), Ui.lp(this, 6));
+        LinearLayout srch = new LinearLayout(this);
+        srch.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        srch.addView(Ui.dots(this));
+        status = Ui.text(this, "Searching for servers on the network\u2026", 14, Ui.MUTED);
+        srch.addView(status);
+        head.addView(srch, Ui.lp(this, 20));
+
+        // body: discovered servers + manual entry
+        LinearLayout body = new LinearLayout(this);
+        body.setOrientation(LinearLayout.VERTICAL);
+        foundLbl = Ui.text(this, "Servers found", 13, Ui.MUTED);
+        foundLbl.setVisibility(found.isEmpty() ? View.GONE : View.VISIBLE);
+        body.addView(foundLbl);
         list = new LinearLayout(this);
         list.setOrientation(LinearLayout.VERTICAL);
-        root.addView(list, Ui.lp(this, 12));
+        body.addView(list, Ui.lp(this, 8));
 
-        root.addView(Ui.text(this, "Or enter the address manually", 16, Color.LTGRAY), Ui.lp(this, 28));
+        LinearLayout manual = Ui.cardBox(this);
+        manual.addView(Ui.text(this, "Enter address manually", 18, Ui.TEXT));
+        ((TextView) manual.getChildAt(0)).setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
         final EditText et = new EditText(this);
         et.setHint("192.168.1.10  or  host:8787  or  https://...");
-        et.setHintTextColor(Color.GRAY);
-        et.setTextColor(Color.WHITE);
-        et.setSingleLine(true);
         et.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
-        et.setTextSize(18);
-        root.addView(et, Ui.lp(this, 6));
+        manual.addView(Ui.field(this, "Server address", et), Ui.lp(this, 12));
         Button go = Ui.button(this, "Connect", Ui.ACCENT);
-        root.addView(go, Ui.lp(this, 12));
+        manual.addView(go, Ui.lp(this, 14));
+        body.addView(manual, Ui.lp(this, 20));
         go.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -90,13 +118,45 @@ public class SetupActivity extends Activity {
                 else Toast.makeText(SetupActivity.this, "Invalid address", Toast.LENGTH_SHORT).show();
             }
         });
-        if (Cfg.has(this)) et.setText(Cfg.hostPort(this));
-        setContentView(sv);
+        et.addTextChangedListener(new android.text.TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence a, int b, int c, int d) { }
+            @Override public void onTextChanged(CharSequence a, int b, int c, int d) { typed = a.toString(); }
+            @Override public void afterTextChanged(android.text.Editable e) { }
+        });
+        et.setText(typed.isEmpty() && Cfg.has(this) ? Cfg.hostPort(this) : typed);
+
+        LinearLayout root = new LinearLayout(this);
+        root.setBackgroundColor(Ui.BG);
+        root.setPadding(pad, pad, pad, pad);
+        ScrollView bs = new ScrollView(this);
+        bs.setVerticalScrollBarEnabled(false);
+        if (wide) {
+            bs.addView(body);
+            root.setOrientation(LinearLayout.HORIZONTAL);
+            head.setGravity(android.view.Gravity.CENTER_VERTICAL);
+            root.addView(head, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 4));
+            bs.setPadding(pad, 0, 0, 0);
+            root.addView(bs, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 5));
+            Ui.fit(root);
+            setContentView(root);
+        } else {
+            root.setOrientation(LinearLayout.VERTICAL);
+            LinearLayout col = new LinearLayout(this);
+            col.setOrientation(LinearLayout.VERTICAL);
+            col.addView(head);
+            body.setPadding(0, Ui.dp(this, 24), 0, 0);
+            col.addView(body);
+            bs.addView(col);
+            root.addView(bs, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+            Ui.fit(root);
+            setContentView(root);
+        }
     }
 
     @Override
     protected void onResume() {
         super.onResume();
+        Kiosk.lock(this);
         if (list != null) startDiscovery();
     }
 
@@ -108,6 +168,9 @@ public class SetupActivity extends Activity {
 
     private void startDiscovery() {
         if (discovery != null) return;
+        list.removeAllViews();
+        shown.clear();
+        found.clear();
         try {
             WifiManager wm = (WifiManager) getApplicationContext().getSystemService(Context.WIFI_SERVICE);
             lock = wm.createMulticastLock("roomcrow");
@@ -194,22 +257,42 @@ public class SetupActivity extends Activity {
         runOnUiThread(new Runnable() {
             @Override
             public void run() {
-                if (isFinishing()) return;
-                status.setText("Tap a server to connect");
-                TextView row = Ui.text(SetupActivity.this,
-                        i.getServiceName() + "\n" + host + ":" + port + (tls ? "  (TLS)" : ""), 20, Color.WHITE);
-                int p = Ui.dp(SetupActivity.this, 18);
-                row.setPadding(p, p, p, p);
-                row.setBackground(Ui.round(SetupActivity.this, Ui.CARD));
-                row.setOnClickListener(new View.OnClickListener() {
-                    @Override
-                    public void onClick(View v) {
-                        Cfg.save(SetupActivity.this, host, port, tls, pin, path);
-                        goDisplay();
-                    }
-                });
-                list.addView(row, Ui.lp(SetupActivity.this, 10));
+                if (isFinishing() || !shown.add(host + ":" + port)) return; // one row per server
+                Found f = new Found();
+                f.name = i.getServiceName(); f.host = host; f.port = port; f.path = path;
+                found.add(f);
+                card(f);
             }
         });
+    }
+
+    private void card(final Found f) {
+        status.setText("Tap a server to connect");
+        foundLbl.setVisibility(View.VISIBLE);
+        LinearLayout row = new LinearLayout(this);
+        row.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        int p = Ui.dp(this, 18);
+        row.setPadding(p, p, p, p);
+        row.setMinimumHeight(Ui.dp(this, 76));
+        row.setBackground(Ui.card(this, true));
+        LinearLayout col = new LinearLayout(this);
+        col.setOrientation(LinearLayout.VERTICAL);
+        TextView n = Ui.text(this, f.name, 19, Ui.TEXT);
+        n.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        col.addView(n);
+        col.addView(Ui.text(this, f.host + ":" + f.port, 14, Ui.MUTED), Ui.lp(this, 2));
+        row.addView(col, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        row.addView(Ui.chip(this, "Secure", Ui.GOOD)); // discovered servers always use TLS
+        TextView ch = Ui.text(this, "\u203A", 30, Ui.MUTED);
+        ch.setPadding(Ui.dp(this, 12), 0, 0, 0);
+        row.addView(ch);
+        row.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                Cfg.save(SetupActivity.this, f.host, f.port, true, "", f.path);
+                goDisplay();
+            }
+        });
+        list.addView(row, Ui.lp(this, 10));
     }
 }

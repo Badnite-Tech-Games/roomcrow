@@ -1,0 +1,15 @@
+.np { padding: 10px 14px; display: flex; flex-direction: column; gap: 10px; }
+.np-grid, .np-ways, .np-add, .np-times { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.np-chip { display: inline-flex; align-items: center; gap: 5px; font-size: 12.5px; padding: 5px 10px; border-radius: 999px; background: var(--fill); color: var(--label-2); border: 1px solid transparent; }
+.np-chip:hover { background: var(--fill-2); }
+.np-chip.on { color: var(--label); font-weight: 600; background: color-mix(in srgb, var(--accent) 16%, transparent); border-color: var(--accent); }
+.np-chip.on.tone-ok { background: color-mix(in srgb, var(--green) 18%, transparent); border-color: var(--green); }
+.np-chip.on.tone-warn { background: color-mix(in srgb, var(--orange) 20%, transparent); border-color: var(--orange); }
+.np-chip.on.tone-danger { background: color-mix(in srgb, var(--red) 18%, transparent); border-color: var(--red); }
+.np-time { display: inline-flex; gap: 6px; align-items: center; font-size: 12.5px; }
+.np-way { display: inline-flex; align-items: center; gap: 5px; padding: 3px 4px 3px 10px; border-radius: 999px; background: var(--fill); font-size: 12.5px; }
+.np-class { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.np-badge { font-weight: 700; font-size: 12px; letter-spacing: 0.04em; padding: 3px 10px; border: 2px solid; border-radius: 6px; }
+.np-speakers { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; padding: 10px 14px; }
+.np-speakers input { flex: 1; min-width: 140px; }
+.np-note { width: 100%; }
