@@ -1,0 +1,74 @@
+name: release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    strategy:
+      matrix:
+        include:
+          - os: windows-latest
+            asset: roomcrow-windows-x64.exe
+          - os: ubuntu-22.04
+            asset: roomcrow-linux-x64.tar.gz
+          - os: ubuntu-22.04-arm
+            asset: roomcrow-linux-arm64.tar.gz
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Web interface
+        working-directory: web-ui
+        run: npm ci && npm run build
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Test and build
+        run: |
+          cargo test --locked
+          cargo build --release --locked
+      - name: Package (Windows)
+        if: runner.os == 'Windows'
+        shell: bash
+        run: cp target/release/roomcrow.exe ${{ matrix.asset }}
+      - name: Package (Linux)
+        if: runner.os == 'Linux'
+        run: tar czf ${{ matrix.asset }} -C target/release roomcrow -C "$GITHUB_WORKSPACE" LICENSE README.md
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.asset }}
+          path: ${{ matrix.asset }}
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Checksums
+        working-directory: dist
+        run: sha256sum * > SHA256SUMS.txt
+      - name: Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" \
+            --title "Roomcrow ${GITHUB_REF_NAME#v}" --notes-file - <<'NOTES'
+          First public release.
+
+          - Door screens: free / soon / busy, countdown, day timeline, quick booking and end early at the door
+          - Admin panel: live previews, rooms and calendar, QR / code pairing, remote commands, announcements
+          - Status board for screen health and a 90-day audit log
+          - HTTPS and WSS by default with certificate pinning, private-network allowlist, rate limits
+          - Windows service and hardened systemd unit: `roomcrow --install`
+          - Runs on old tablets (Android 7 WebView)
+
+          Install: see the README. Verify downloads against SHA256SUMS.txt.
+          NOTES

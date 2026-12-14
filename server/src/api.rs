@@ -1,0 +1,784 @@
+use crate::{
+    audit::{self, record},
+    branding,
+    security::canonical,
+    db::{self, now, random_token, sha256},
+    ws::{self, notify_room},
+    Shared,
+};
+use argon2::{
+    password_hash::{rand_core::OsRng, PasswordHash, PasswordHasher, PasswordVerifier, SaltString},
+    Argon2,
+};
+use axum::{
+    extract::{ConnectInfo, FromRequestParts, Path, State},
+    http::{header, request::Parts, HeaderMap, StatusCode},
+    response::{IntoResponse, Response},
+    routing::{delete, get, patch, post},
+    Json, Router,
+};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::{
+    net::{IpAddr, SocketAddr},
+    time::Duration,
+};
+use tokio::sync::Semaphore;
+
+/// Argon2 is memory-hard: bound concurrent hashes so a login flood cannot stall the hub.
+static HASHING: Semaphore = Semaphore::const_new(2);
+
+async fn blocking_hash<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> R<T> {
+    let permit = HASHING.acquire().await.map_err(|_| ApiError(StatusCode::SERVICE_UNAVAILABLE, "meşgul"))?;
+    // The permit lives in the blocking task: a cancelled request cannot free it while Argon2 still runs.
+    tokio::task::spawn_blocking(move || {
+        let _permit = permit;
+        f()
+    })
+    .await.map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "şifre işlenemedi"))
+}
+
+pub fn router(st: Shared) -> Router {
+    Router::new()
+        .route("/api/info", get(info))
+        .route("/api/auth/status", get(auth_status))
+        .route("/api/auth/setup", post(setup))
+        .route("/api/auth/login", post(login))
+        .route("/api/auth/logout", post(logout))
+        .route("/api/rooms", get(rooms).post(room_create))
+        .route("/api/rooms/{id}", patch(room_update).delete(room_delete))
+        .route("/api/rooms/{id}/events", get(events).post(event_create))
+        .route("/api/events/{id}", delete(event_delete))
+        .route("/api/devices", get(devices))
+        .route("/api/devices/{id}", patch(device_update).delete(device_delete))
+        .route("/api/devices/{id}/state", get(device_state))
+        .route("/api/pair", post(pair))
+        .route("/api/command", post(command))
+        .route("/api/audit", get(audit::list))
+        .route("/api/device/register", post(device_register))
+        .route("/api/display/state", get(display_state_h))
+        .route("/api/display/book", post(display_book))
+        .route("/api/display/end", post(display_end))
+        .route("/api/settings", get(branding::settings_get).put(branding::settings_put))
+        .route("/api/branding/logo", get(branding::logo_get).put(branding::logo_put).delete(branding::logo_delete))
+        .route("/ws/device", get(ws::device_ws))
+        .route("/ws/admin", get(ws::admin_ws))
+        .with_state(st)
+}
+
+// ---------- errors ----------
+
+pub struct ApiError(pub StatusCode, pub &'static str);
+pub type R<T> = Result<T, ApiError>;
+
+impl IntoResponse for ApiError {
+    fn into_response(self) -> Response {
+        (self.0, Json(json!({ "error": self.1 }))).into_response()
+    }
+}
+impl From<sqlx::Error> for ApiError {
+    fn from(e: sqlx::Error) -> Self {
+        if e.as_database_error().is_some_and(|d| d.is_foreign_key_violation()) {
+            return bad("geçersiz oda");
+        }
+        tracing::error!("db: {e}");
+        ApiError(StatusCode::INTERNAL_SERVER_ERROR, "veritabanı hatası")
+    }
+}
+pub fn bad(msg: &'static str) -> ApiError {
+    ApiError(StatusCode::BAD_REQUEST, msg)
+}
+const UNAUTHORIZED: ApiError = ApiError(StatusCode::UNAUTHORIZED, "oturum gerekli");
+const NOT_FOUND: ApiError = ApiError(StatusCode::NOT_FOUND, "bulunamadı");
+
+// ---------- auth extractors ----------
+
+/// A logged-in administrator. Carries the client address for the audit trail.
+pub struct Admin {
+    pub ip: Option<IpAddr>,
+}
+
+fn client_ip(parts: &Parts) -> Option<IpAddr> {
+    parts.extensions.get::<ConnectInfo<SocketAddr>>().map(|c| canonical(c.0.ip()))
+}
+
+impl FromRequestParts<Shared> for Admin {
+    type Rejection = ApiError;
+    async fn from_request_parts(parts: &mut Parts, st: &Shared) -> R<Self> {
+        if session_valid(st, &parts.headers).await? { Ok(Admin { ip: client_ip(parts) }) } else { Err(UNAUTHORIZED) }
+    }
+}
+
+impl Admin {
+    pub async fn log(&self, st: &Shared, action: &str, target: Option<&str>, detail: Value) {
+        record(st, "yönetici", self.ip, action, target, detail).await
+    }
+}
+
+/// Per-IP throttle for unauthenticated endpoints. The first refusal per window is audited.
+async fn limit(st: &Shared, ip: IpAddr, bucket: &'static str, max: u32, secs: u64) -> R<()> {
+    if st.limiter.hit(ip, bucket, max, Duration::from_secs(secs)) {
+        return Ok(());
+    }
+    if st.limiter.hit(ip, "rate-log", 1, Duration::from_secs(600)) {
+        record(st, "anon", Some(ip), "security.rate_limited", None, json!({ "endpoint": bucket })).await;
+    }
+    Err(ApiError(StatusCode::TOO_MANY_REQUESTS, "çok fazla deneme, biraz bekleyin"))
+}
+
+pub async fn session_valid(st: &Shared, h: &HeaderMap) -> R<bool> {
+    let Some(t) = cookie(h, "rc_session") else { return Ok(false) };
+    let hit: Option<i64> = sqlx::query_scalar("SELECT 1 FROM sessions WHERE token_hash = ? AND expires_at > ?")
+        .bind(sha256(&t))
+        .bind(now())
+        .fetch_optional(&st.db)
+        .await?;
+    Ok(hit.is_some())
+}
+
+fn cookie(h: &HeaderMap, name: &str) -> Option<String> {
+    h.get_all(header::COOKIE)
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .flat_map(|v| v.split(';'))
+        .filter_map(|kv| kv.trim().split_once('='))
+        .find(|(k, _)| *k == name)
+        .map(|(_, v)| v.to_string())
+}
+
+/// A display authenticated by its bearer token.
+pub struct Device {
+    id: String,
+    name: String,
+    ip: Option<IpAddr>,
+}
+
+impl FromRequestParts<Shared> for Device {
+    type Rejection = ApiError;
+    async fn from_request_parts(parts: &mut Parts, st: &Shared) -> R<Self> {
+        let t = parts
+            .headers
+            .get(header::AUTHORIZATION)
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| v.strip_prefix("Bearer "))
+            .ok_or(UNAUTHORIZED)?;
+        let row: Option<(String, String)> = sqlx::query_as("SELECT id, name FROM devices WHERE token_hash = ?")
+            .bind(sha256(t))
+            .fetch_optional(&st.db)
+            .await?;
+        let (id, name) = row.ok_or(UNAUTHORIZED)?;
+        Ok(Device { id, name, ip: client_ip(parts) })
+    }
+}
+
+// ---------- auth ----------
+
+// Public: the login page shows the company name and logo, as every door screen already does.
+async fn info(State(st): State<Shared>) -> R<Json<Value>> {
+    let b = crate::branding::payload(&st).await?;
+    Ok(Json(json!({
+        "name": "Roomcrow", "version": crate::VERSION, "tls": st.tls, "pin": st.pin,
+        "company": b["company"], "logo": b["logo"],
+    })))
+}
+
+async fn auth_status(State(st): State<Shared>, h: HeaderMap) -> R<Json<Value>> {
+    let setup_needed = st.setup_code.lock().unwrap().is_some();
+    Ok(Json(json!({ "setup_needed": setup_needed, "logged_in": session_valid(&st, &h).await? })))
+}
+
+#[derive(Deserialize)]
+struct SetupReq {
+    code: String,
+    password: String,
+}
+
+async fn setup(State(st): State<Shared>, ConnectInfo(addr): ConnectInfo<SocketAddr>, Json(r): Json<SetupReq>) -> R<Response> {
+    let ip = canonical(addr.ip());
+    limit(&st, ip, "setup", 10, 300).await?;
+    if r.password.chars().count() < 8 {
+        return Err(bad("şifre en az 8 karakter olmalı"));
+    }
+    // The code stays in place until the admin row exists; the single-row table decides a race.
+    let code = st.setup_code.lock().unwrap().clone();
+    match code {
+        None => return Err(ApiError(StatusCode::CONFLICT, "kurulum zaten tamamlandı")),
+        Some(c) if c != r.code.trim().to_uppercase() => {
+            record(&st, "anon", Some(ip), "auth.setup_failed", None, Value::Null).await;
+            tokio::time::sleep(Duration::from_millis(800)).await;
+            return Err(ApiError(StatusCode::FORBIDDEN, "kurulum kodu yanlış"));
+        }
+        Some(_) => {}
+    }
+    let hash = blocking_hash(move || {
+        let salt = SaltString::generate(&mut OsRng);
+        Argon2::default().hash_password(r.password.as_bytes(), &salt).map(|h| h.to_string())
+    })
+    .await
+    .and_then(|h| h.map_err(|_| ApiError(StatusCode::INTERNAL_SERVER_ERROR, "şifre işlenemedi")));
+    let inserted = sqlx::query("INSERT INTO admin (id, password_hash) VALUES (1, ?) ON CONFLICT DO NOTHING")
+        .bind(hash?)
+        .execute(&st.db)
+        .await?
+        .rows_affected();
+    if inserted == 0 {
+        return Err(ApiError(StatusCode::CONFLICT, "kurulum zaten tamamlandı"));
+    }
+    *st.setup_code.lock().unwrap() = None;
+    let _ = std::fs::remove_file(st.data_dir.join("setup-code.txt"));
+    record(&st, "yönetici", Some(ip), "auth.setup", None, Value::Null).await;
+    new_session(&st).await
+}
+
+#[derive(Deserialize)]
+struct LoginReq {
+    password: String,
+}
+
+async fn login(State(st): State<Shared>, ConnectInfo(addr): ConnectInfo<SocketAddr>, Json(r): Json<LoginReq>) -> R<Response> {
+    let ip = canonical(addr.ip());
+    limit(&st, ip, "login", 10, 300).await?;
+    let stored: Option<String> = sqlx::query_scalar("SELECT password_hash FROM admin WHERE id = 1").fetch_optional(&st.db).await?;
+    let ok = match stored {
+        Some(h) => blocking_hash(move || {
+            PasswordHash::new(&h).is_ok_and(|ph| Argon2::default().verify_password(r.password.as_bytes(), &ph).is_ok())
+        })
+        .await?,
+        None => false,
+    };
+    if !ok {
+        record(&st, "anon", Some(ip), "auth.login_failed", None, Value::Null).await;
+        // Slows password guessing from the LAN.
+        tokio::time::sleep(Duration::from_millis(800)).await;
+        return Err(ApiError(StatusCode::UNAUTHORIZED, "şifre yanlış"));
+    }
+    record(&st, "yönetici", Some(ip), "auth.login", None, Value::Null).await;
+    new_session(&st).await
+}
+
+async fn new_session(st: &Shared) -> R<Response> {
+    let t = random_token();
+    sqlx::query("DELETE FROM sessions WHERE expires_at < ?").bind(now()).execute(&st.db).await?;
+    sqlx::query("INSERT INTO sessions (token_hash, expires_at) VALUES (?, ?)")
+        .bind(sha256(&t))
+        .bind(now() + 30 * 86400)
+        .execute(&st.db)
+        .await?;
+    // Always Secure: TLS here, or a TLS proxy in front (--no-tls). Browsers still accept it on http://localhost.
+    let c = format!("rc_session={t}; Path=/; HttpOnly; SameSite=Strict; Max-Age=2592000; Secure");
+    Ok(([(header::SET_COOKIE, c)], Json(json!({ "ok": true }))).into_response())
+}
+
+async fn logout(State(st): State<Shared>, ConnectInfo(addr): ConnectInfo<SocketAddr>, h: HeaderMap) -> R<Response> {
+    if let Some(t) = cookie(&h, "rc_session") {
+        let n = sqlx::query("DELETE FROM sessions WHERE token_hash = ?").bind(sha256(&t)).execute(&st.db).await?.rows_affected();
+        if n > 0 {
+            record(&st, "yönetici", Some(canonical(addr.ip())), "auth.logout", None, Value::Null).await;
+        }
+    }
+    let c = "rc_session=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0";
+    Ok(([(header::SET_COOKIE, c)], Json(json!({ "ok": true }))).into_response())
+}
+
+// ---------- rooms ----------
+
+#[derive(Serialize, sqlx::FromRow)]
+struct Room {
+    id: i64,
+    name: String,
+    capacity: Option<i64>,
+}
+
+#[derive(Deserialize)]
+struct RoomReq {
+    name: String,
+    capacity: Option<i64>,
+}
+
+fn clean_name(s: &str) -> R<String> {
+    let s = s.trim();
+    if s.is_empty() || s.chars().count() > 80 {
+        return Err(bad("ad 1–80 karakter olmalı"));
+    }
+    Ok(s.to_string())
+}
+
+async fn rooms(_: Admin, State(st): State<Shared>) -> R<Json<Vec<Room>>> {
+    let rows = sqlx::query_as("SELECT id, name, capacity FROM rooms ORDER BY name COLLATE NOCASE").fetch_all(&st.db).await?;
+    Ok(Json(rows))
+}
+
+async fn room_create(a: Admin, State(st): State<Shared>, Json(r): Json<RoomReq>) -> R<Json<Value>> {
+    let name = clean_name(&r.name)?;
+    let id: i64 = sqlx::query_scalar("INSERT INTO rooms (name, capacity, created_at) VALUES (?, ?, ?) RETURNING id")
+        .bind(&name)
+        .bind(r.capacity.filter(|c| *c > 0))
+        .bind(now())
+        .fetch_one(&st.db)
+        .await?;
+    a.log(&st, "room.create", Some(&id.to_string()), json!({ "name": name, "capacity": r.capacity })).await;
+    st.hub.changed();
+    Ok(Json(json!({ "id": id })))
+}
+
+async fn room_update(a: Admin, State(st): State<Shared>, Path(id): Path<i64>, Json(r): Json<RoomReq>) -> R<Json<Value>> {
+    let n = sqlx::query("UPDATE rooms SET name = ?, capacity = ? WHERE id = ?")
+        .bind(clean_name(&r.name)?)
+        .bind(r.capacity.filter(|c| *c > 0))
+        .bind(id)
+        .execute(&st.db)
+        .await?
+        .rows_affected();
+    if n == 0 {
+        return Err(NOT_FOUND);
+    }
+    a.log(&st, "room.update", Some(&id.to_string()), json!({ "name": r.name.trim(), "capacity": r.capacity })).await;
+    notify_room(&st, id).await;
+    Ok(Json(json!({ "ok": true })))
+}
+
+async fn room_delete(a: Admin, State(st): State<Shared>, Path(id): Path<i64>) -> R<Json<Value>> {
+    // Notify first: ON DELETE SET NULL detaches the devices afterwards.
+    let ids: Vec<String> = sqlx::query_scalar("SELECT id FROM devices WHERE room_id = ?").bind(id).fetch_all(&st.db).await?;
+    let name: Option<String> = sqlx::query_scalar("DELETE FROM rooms WHERE id = ? RETURNING name").bind(id).fetch_optional(&st.db).await?;
+    let name = name.ok_or(NOT_FOUND)?;
+    a.log(&st, "room.delete", Some(&id.to_string()), json!({ "name": name })).await;
+    for d in ids {
+        st.hub.send(&d, &json!({ "t": "refresh" }));
+    }
+    st.hub.changed();
+    Ok(Json(json!({ "ok": true })))
+}
+
+// ---------- events ----------
+
+#[derive(Serialize, sqlx::FromRow)]
+struct Event {
+    id: i64,
+    title: String,
+    organizer: Option<String>,
+    starts_at: i64,
+    ends_at: i64,
+}
+
+#[derive(Deserialize)]
+struct EventReq {
+    title: String,
+    organizer: Option<String>,
+    starts_at: i64,
+    ends_at: i64,
+}
+
+async fn events(_: Admin, State(st): State<Shared>, Path(room): Path<i64>) -> R<Json<Vec<Event>>> {
+    let rows = sqlx::query_as(
+        "SELECT id, title, organizer, starts_at, ends_at FROM events WHERE room_id = ? AND ends_at > ? ORDER BY starts_at LIMIT 500",
+    )
+    .bind(room)
+    .bind(now() - 86400)
+    .fetch_all(&st.db)
+    .await?;
+    Ok(Json(rows))
+}
+
+/// Inserts unless the slot overlaps an existing event in the room.
+async fn insert_event(st: &Shared, room: i64, title: &str, organizer: Option<&str>, start: i64, end: i64) -> R<i64> {
+    // 2000-01-01 .. 2100-01-01 keeps arithmetic and JS dates safe.
+    let in_range = |t: i64| (946_684_800..4_102_444_800).contains(&t);
+    if !in_range(start) || !in_range(end) || end <= start || end - start > 24 * 3600 {
+        return Err(bad("bitiş başlangıçtan sonra ve en fazla 24 saat içinde olmalı"));
+    }
+    // One statement, so two simultaneous bookings cannot both pass the overlap check.
+    let id: Option<i64> = sqlx::query_scalar(
+        "INSERT INTO events (room_id, title, organizer, starts_at, ends_at)
+         SELECT ?1, ?2, ?3, ?4, ?5
+         WHERE EXISTS (SELECT 1 FROM rooms WHERE id = ?1)
+           AND NOT EXISTS (SELECT 1 FROM events WHERE room_id = ?1 AND starts_at < ?5 AND ends_at > ?4)
+         RETURNING id",
+    )
+    .bind(room)
+    .bind(title)
+    .bind(organizer)
+    .bind(start)
+    .bind(end)
+    .fetch_optional(&st.db)
+    .await?;
+    let id = id.ok_or(ApiError(StatusCode::CONFLICT, "bu saatte oda dolu"))?;
+    notify_room(st, room).await;
+    Ok(id)
+}
+
+async fn event_create(a: Admin, State(st): State<Shared>, Path(room): Path<i64>, Json(r): Json<EventReq>) -> R<Json<Value>> {
+    let title = clean_name(&r.title)?;
+    let organizer = r.organizer.as_deref().map(str::trim).filter(|s| !s.is_empty());
+    let id = insert_event(&st, room, &title, organizer, r.starts_at, r.ends_at).await?;
+    let detail = json!({ "room": room, "title": title, "starts_at": r.starts_at, "ends_at": r.ends_at });
+    a.log(&st, "event.create", Some(&id.to_string()), detail).await;
+    Ok(Json(json!({ "id": id })))
+}
+
+async fn event_delete(a: Admin, State(st): State<Shared>, Path(id): Path<i64>) -> R<Json<Value>> {
+    let row: Option<(i64, String)> =
+        sqlx::query_as("DELETE FROM events WHERE id = ? RETURNING room_id, title").bind(id).fetch_optional(&st.db).await?;
+    let (room, title) = row.ok_or(NOT_FOUND)?;
+    a.log(&st, "event.delete", Some(&id.to_string()), json!({ "room": room, "title": title })).await;
+    notify_room(&st, room).await;
+    Ok(Json(json!({ "ok": true })))
+}
+
+// ---------- devices (admin) ----------
+
+#[derive(Serialize, sqlx::FromRow)]
+struct DeviceRow {
+    id: String,
+    name: String,
+    platform: String,
+    room_id: Option<i64>,
+    room_name: Option<String>,
+    last_seen: Option<i64>,
+    override_msg: Option<String>,
+    /// Last health report as JSON text (see ws::Health).
+    health: Option<String>,
+    connected_at: Option<i64>,
+    reconnects_24h: i64,
+    errors_24h: i64,
+    #[sqlx(skip)]
+    online: bool,
+    #[sqlx(skip)]
+    rtt_ms: Option<u32>,
+}
+
+async fn devices(_: Admin, State(st): State<Shared>) -> R<Json<Vec<DeviceRow>>> {
+    let mut rows: Vec<DeviceRow> = sqlx::query_as(
+        "SELECT d.id, d.name, d.platform, d.room_id, r.name AS room_name, d.last_seen, d.override_msg, d.health, d.connected_at,
+           (SELECT COUNT(*) FROM audit a WHERE a.target = d.id AND a.action = 'device.disconnect' AND a.ts > ?1) AS reconnects_24h,
+           (SELECT COUNT(*) FROM audit a WHERE a.target = d.id AND a.action = 'device.error' AND a.ts > ?1) AS errors_24h
+         FROM devices d LEFT JOIN rooms r ON r.id = d.room_id WHERE d.paired = 1 ORDER BY d.name COLLATE NOCASE",
+    )
+    .bind(now() - 86400)
+    .fetch_all(&st.db)
+    .await?;
+    let rtt = st.hub.rtt.lock().unwrap().clone();
+    for d in &mut rows {
+        d.online = st.hub.online(&d.id);
+        d.rtt_ms = rtt.get(&d.id).copied();
+    }
+    Ok(Json(rows))
+}
+
+/// Partial update: `{"name": ..}` and/or `{"room_id": n | null}`. Absent keys stay unchanged.
+async fn device_update(a: Admin, State(st): State<Shared>, Path(id): Path<String>, Json(r): Json<Value>) -> R<Json<Value>> {
+    let name = match r.get("name") {
+        Some(v) => Some(clean_name(v.as_str().ok_or(bad("ad metin olmalı"))?)?),
+        None => None,
+    };
+    let room = match r.get("room_id") {
+        Some(Value::Null) => Some(None),
+        Some(v) => Some(Some(v.as_i64().ok_or(bad("geçersiz oda"))?)),
+        None => None,
+    };
+    let n = sqlx::query(
+        "UPDATE devices SET name = COALESCE(?1, name), room_id = CASE WHEN ?2 THEN ?3 ELSE room_id END
+         WHERE id = ?4 AND paired = 1",
+    )
+    .bind(name)
+    .bind(room.is_some())
+    .bind(room.flatten())
+    .bind(&id)
+    .execute(&st.db)
+    .await?
+    .rows_affected();
+    if n == 0 {
+        return Err(NOT_FOUND);
+    }
+    a.log(&st, "device.update", Some(&id), json!({ "name": r.get("name"), "room_id": r.get("room_id") })).await;
+    st.hub.send(&id, &json!({ "t": "refresh" }));
+    st.hub.changed();
+    Ok(Json(json!({ "ok": true })))
+}
+
+async fn device_delete(a: Admin, State(st): State<Shared>, Path(id): Path<String>) -> R<Json<Value>> {
+    let name: Option<String> = sqlx::query_scalar("DELETE FROM devices WHERE id = ? RETURNING name").bind(&id).fetch_optional(&st.db).await?;
+    let name = name.ok_or(NOT_FOUND)?;
+    a.log(&st, "device.unpair", Some(&id), json!({ "name": name })).await;
+    st.hub.send(&id, &json!({ "t": "unpaired" }));
+    st.hub.kick(&id);
+    st.hub.changed();
+    Ok(Json(json!({ "ok": true })))
+}
+
+/// Same payload the display renders: the panel draws its live preview from it.
+async fn device_state(_: Admin, State(st): State<Shared>, Path(id): Path<String>) -> R<Json<Value>> {
+    display_state(&st, &id).await.map(Json)
+}
+
+#[derive(Deserialize)]
+struct PairReq {
+    code: String,
+    name: Option<String>,
+    room_id: Option<i64>,
+}
+
+async fn pair(a: Admin, State(st): State<Shared>, Json(r): Json<PairReq>) -> R<Json<Value>> {
+    let code: String = r.code.chars().filter(char::is_ascii_digit).collect();
+    let name = r.name.as_deref().map(clean_name).transpose()?;
+    // Consumes the code atomically: a second request with the same code finds nothing.
+    let id: Option<String> = sqlx::query_scalar(
+        "UPDATE devices SET paired = 1, pairing_code = NULL, pairing_expires = NULL, name = COALESCE(?1, name), room_id = ?2
+         WHERE id = (SELECT id FROM devices WHERE paired = 0 AND pairing_code = ?3 AND pairing_expires > ?4 LIMIT 1)
+         RETURNING id",
+    )
+    .bind(name)
+    .bind(r.room_id)
+    .bind(&code)
+    .bind(now())
+    .fetch_optional(&st.db)
+    .await?;
+    let id = match id {
+        Some(id) => id,
+        None => {
+            a.log(&st, "device.pair_failed", None, Value::Null).await;
+            return Err(ApiError(StatusCode::NOT_FOUND, "kod bulunamadı ya da süresi doldu"));
+        }
+    };
+    a.log(&st, "device.pair", Some(&id), json!({ "name": r.name, "room_id": r.room_id })).await;
+    st.hub.send(&id, &json!({ "t": "paired" }));
+    // The queued message is still delivered; the screen then reconnects as a paired device.
+    st.hub.kick(&id);
+    st.hub.changed();
+    Ok(Json(json!({ "id": id })))
+}
+
+#[derive(Deserialize)]
+struct CommandReq {
+    /// None = every paired device
+    targets: Option<Vec<String>>,
+    cmd: String,
+    arg: Option<Value>,
+}
+
+const COMMANDS: &[&str] =
+    &["reload", "clear_cache", "brightness", "volume", "mute", "sleep", "wake", "reboot", "override", "clear_override"];
+
+async fn command(a: Admin, State(st): State<Shared>, Json(r): Json<CommandReq>) -> R<Json<Value>> {
+    if !COMMANDS.contains(&r.cmd.as_str()) {
+        return Err(bad("bilinmeyen komut"));
+    }
+    let ids: Vec<String> = match r.targets {
+        Some(v) => v,
+        None => sqlx::query_scalar("SELECT id FROM devices WHERE paired = 1").fetch_all(&st.db).await?,
+    };
+    // Announcements are state, not one-shot commands: they survive reboots and show in previews.
+    let ov = match r.cmd.as_str() {
+        "override" => {
+            let msg = r.arg.as_ref().and_then(Value::as_str).map(str::trim).unwrap_or("");
+            if msg.is_empty() || msg.chars().count() > 280 {
+                return Err(bad("duyuru 1–280 karakter olmalı"));
+            }
+            Some(Some(msg.to_string()))
+        }
+        "clear_override" => Some(None),
+        _ => None,
+    };
+    let mut delivered = 0;
+    for id in &ids {
+        let msg = match &ov {
+            Some(text) => {
+                sqlx::query("UPDATE devices SET override_msg = ? WHERE id = ?").bind(text).bind(id).execute(&st.db).await?;
+                json!({ "t": "refresh" })
+            }
+            None => json!({ "t": "cmd", "cmd": r.cmd, "arg": r.arg }),
+        };
+        delivered += st.hub.send(id, &msg) as usize;
+    }
+    let target = if ids.len() == 1 { Some(ids[0].as_str()) } else { None };
+    // Arguments are short (a percentage, an announcement); keep the log bounded anyway.
+    let arg = r.arg.as_ref().map(|v| v.to_string().chars().take(200).collect::<String>());
+    a.log(&st, "command.send", target, json!({ "cmd": r.cmd, "arg": arg, "targets": ids.len(), "delivered": delivered })).await;
+    st.hub.changed();
+    Ok(Json(json!({ "targets": ids.len(), "delivered": delivered })))
+}
+
+// ---------- displays ----------
+
+#[derive(Deserialize)]
+struct RegisterReq {
+    platform: String,
+}
+
+async fn device_register(State(st): State<Shared>, ConnectInfo(addr): ConnectInfo<SocketAddr>, Json(r): Json<RegisterReq>) -> R<Json<Value>> {
+    let ip = canonical(addr.ip());
+    limit(&st, ip, "register", 10, 600).await?;
+    // Pending screens heartbeat; ones silent for 15 min after their code expired are abandoned,
+    // and none stays pending longer than a day (it re-registers on its own).
+    sqlx::query(
+        "DELETE FROM devices WHERE paired = 0 AND ((pairing_expires < ?1 AND COALESCE(last_seen, created_at) < ?1) OR created_at < ?2)",
+    )
+    .bind(now() - 900)
+    .bind(now() - 86400)
+        .execute(&st.db)
+        .await?;
+    let pending: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM devices WHERE paired = 0").fetch_one(&st.db).await?;
+    if pending >= 200 {
+        return Err(ApiError(StatusCode::TOO_MANY_REQUESTS, "çok fazla eşleşmemiş cihaz"));
+    }
+    let platform = match r.platform.as_str() {
+        p @ ("android" | "linux") => p,
+        _ => "web",
+    };
+    let id = uuid::Uuid::new_v4().to_string();
+    let token = random_token();
+    let code = db::unique_pairing_code(&st.db).await?;
+    sqlx::query(
+        "INSERT INTO devices (id, name, platform, token_hash, pairing_code, pairing_expires, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+    )
+    .bind(&id)
+    .bind(format!("Ekran {}", &id[..4].to_uppercase()))
+    .bind(platform)
+    .bind(sha256(&token))
+    .bind(&code)
+    .bind(now() + 600)
+    .bind(now())
+    .execute(&st.db)
+    .await?;
+    record(&st, "anon", Some(ip), "device.register", Some(&id), json!({ "platform": platform })).await;
+    Ok(Json(json!({ "device_id": id, "token": token })))
+}
+
+async fn display_state_h(d: Device, State(st): State<Shared>) -> R<Json<Value>> {
+    display_state(&st, &d.id).await.map(Json)
+}
+
+#[derive(sqlx::FromRow)]
+struct DevState {
+    name: String,
+    paired: bool,
+    room_id: Option<i64>,
+    override_msg: Option<String>,
+    pairing_code: Option<String>,
+    pairing_expires: Option<i64>,
+}
+
+async fn display_state(st: &Shared, id: &str) -> R<Value> {
+    let d: DevState = sqlx::query_as(
+        "SELECT name, paired, room_id, override_msg, pairing_code, pairing_expires FROM devices WHERE id = ?",
+    )
+    .bind(id)
+    .fetch_optional(&st.db)
+    .await?
+    .ok_or(NOT_FOUND)?;
+    let t = now();
+
+    if !d.paired {
+        // Codes live 10 minutes; an idle screen gets a fresh one when it asks.
+        let (code, expires) = match (d.pairing_code, d.pairing_expires) {
+            (Some(c), Some(e)) if e > t + 5 => (c, e),
+            _ => {
+                let c = db::unique_pairing_code(&st.db).await?;
+                sqlx::query("UPDATE devices SET pairing_code = ?, pairing_expires = ? WHERE id = ?")
+                    .bind(&c)
+                    .bind(t + 600)
+                    .bind(id)
+                    .execute(&st.db)
+                    .await?;
+                (c, t + 600)
+            }
+        };
+        let lang = crate::branding::display_lang(&st.db).await?;
+        return Ok(json!({ "paired": false, "pairing": { "code": code, "expires": expires }, "lang": lang, "now": t }));
+    }
+
+    let room: Option<Room> = match d.room_id {
+        Some(r) => sqlx::query_as("SELECT id, name, capacity FROM rooms WHERE id = ?").bind(r).fetch_optional(&st.db).await?,
+        None => None,
+    };
+    // Current and upcoming first, so past meetings can never push them out of the limit.
+    let mut events: Vec<Event> = vec![];
+    if let Some(r) = &room {
+        events = sqlx::query_as(
+            "SELECT id, title, organizer, starts_at, ends_at FROM events
+             WHERE room_id = ? AND ends_at > ? AND starts_at < ? ORDER BY starts_at LIMIT 50",
+        )
+        .bind(r.id)
+        .bind(t)
+        .bind(t + 24 * 3600)
+        .fetch_all(&st.db)
+        .await?;
+        let past: Vec<Event> = sqlx::query_as(
+            "SELECT id, title, organizer, starts_at, ends_at FROM events
+             WHERE room_id = ? AND ends_at <= ? AND ends_at > ? ORDER BY starts_at DESC LIMIT 30",
+        )
+        .bind(r.id)
+        .bind(t)
+        .bind(t - 12 * 3600)
+        .fetch_all(&st.db)
+        .await?;
+        events.extend(past);
+    }
+    Ok(json!({
+        "paired": true,
+        "device": { "id": id, "name": d.name },
+        "room": room,
+        "events": events,
+        "override": d.override_msg,
+        "branding": branding::payload(st).await?,
+        "now": t,
+    }))
+}
+
+async fn device_room(st: &Shared, id: &str) -> R<i64> {
+    let room: Option<i64> = sqlx::query_scalar("SELECT room_id FROM devices WHERE id = ? AND paired = 1")
+        .bind(id)
+        .fetch_optional(&st.db)
+        .await?
+        .flatten();
+    room.ok_or(bad("ekran bir odaya atanmamış"))
+}
+
+#[derive(Deserialize)]
+struct BookReq {
+    minutes: i64,
+}
+
+async fn display_book(d: Device, State(st): State<Shared>, Json(r): Json<BookReq>) -> R<Json<Value>> {
+    let id = &d.id;
+    if ![15, 30, 45, 60, 90, 120].contains(&r.minutes) {
+        return Err(bad("geçersiz süre"));
+    }
+    let room = device_room(&st, id).await?;
+    // Not rounded down: a meeting ended early this minute would otherwise overlap.
+    let start = now();
+    // Stored as text, so written in the door's language; the panel shows it as is.
+    let title = if crate::branding::display_lang(&st.db).await? == "en" { "Quick booking" } else { "Hızlı rezervasyon" };
+    let eid = insert_event(&st, room, title, None, start, start + r.minutes * 60).await?;
+    let detail = json!({ "room": room, "minutes": r.minutes });
+    record(&st, &format!("ekran:{}", d.name), d.ip, "event.book", Some(&eid.to_string()), detail).await;
+    Ok(Json(json!({ "id": eid })))
+}
+
+#[derive(Deserialize)]
+struct EndReq {
+    event_id: i64,
+}
+
+async fn display_end(d: Device, State(st): State<Shared>, Json(r): Json<EndReq>) -> R<Json<Value>> {
+    let id = &d.id;
+    let room = device_room(&st, id).await?;
+    let t = now();
+    // Only the meeting the door shows, and only while it is running. The room is free from now on;
+    // a meeting ended in its first second moves its start back so ends_at > starts_at holds.
+    let n = sqlx::query(
+        "UPDATE events SET starts_at = MIN(starts_at, ?1 - 1), ends_at = ?1 WHERE id = ?2 AND room_id = ?3 AND starts_at <= ?1 AND ends_at > ?1",
+    )
+        .bind(t)
+        .bind(r.event_id)
+        .bind(room)
+        .execute(&st.db)
+        .await?
+        .rows_affected();
+    if n == 0 {
+        return Err(NOT_FOUND);
+    }
+    record(&st, &format!("ekran:{}", d.name), d.ip, "event.end_early", Some(&r.event_id.to_string()), json!({ "room": room })).await;
+    notify_room(&st, room).await;
+    Ok(Json(json!({ "ok": true })))
+}
