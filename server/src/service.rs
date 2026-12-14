@@ -311,15 +311,12 @@ mod win {
             ]),
         })?;
 
-        // Inbound only from the local subnet: the panel port and mDNS.
+        // Inbound on the panel port and mDNS, from the same networks the server itself accepts:
+        // every private range by default, so screens and admins on other VLANs get through.
         let program = format!("program={}", bin.display());
         let port = format!("localport={}", args.port);
-        // Same scope as the server's own allowlist when one is given; otherwise the local subnet.
-        let remote = if args.allow.is_empty() {
-            "remoteip=localsubnet".to_string()
-        } else {
-            format!("remoteip={}", args.allow.iter().map(ToString::to_string).collect::<Vec<_>>().join(","))
-        };
+        let nets = if args.allow.is_empty() { crate::security::default_allow() } else { args.allow.clone() };
+        let remote = format!("remoteip={}", nets.iter().map(ToString::to_string).collect::<Vec<_>>().join(","));
         let _ = Command::new("netsh").args(["advfirewall", "firewall", "delete", "rule", "name=Roomcrow"]).status();
         run("netsh", &["advfirewall", "firewall", "add", "rule", "name=Roomcrow", "dir=in", "action=allow", "protocol=TCP", &port, &remote, &program])?;
         run("netsh", &["advfirewall", "firewall", "add", "rule", "name=Roomcrow", "dir=in", "action=allow", "protocol=UDP", "localport=5353", &remote, &program])?;

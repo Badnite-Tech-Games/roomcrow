@@ -32,11 +32,11 @@ pub struct Weather {
     at: i64,
 }
 
-async fn get(db: &SqlitePool, key: &str) -> Result<Option<String>, sqlx::Error> {
+pub(crate) async fn get(db: &SqlitePool, key: &str) -> Result<Option<String>, sqlx::Error> {
     sqlx::query_scalar("SELECT value FROM settings WHERE key = ?").bind(key).fetch_optional(db).await
 }
 
-async fn set(db: &SqlitePool, key: &str, value: Option<&str>) -> Result<(), sqlx::Error> {
+pub(crate) async fn set(db: &SqlitePool, key: &str, value: Option<&str>) -> Result<(), sqlx::Error> {
     match value {
         Some(v) => sqlx::query("INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value")
             .bind(key)
@@ -141,7 +141,12 @@ pub async fn logo_get(State(st): State<Shared>) -> R<Response> {
     let row: Option<(String, Vec<u8>)> =
         sqlx::query_as("SELECT mime, data FROM logo WHERE id = 1").fetch_optional(&st.db).await?;
     let (mime, data) = row.ok_or(ApiError(StatusCode::NOT_FOUND, "logo yok"))?;
-    Ok((
+    Ok(image_response(mime, data))
+}
+
+/// Uploaded images are served immutable (ids change on upload) and inert.
+pub(crate) fn image_response(mime: String, data: Vec<u8>) -> Response {
+    (
         [
             (header::CONTENT_TYPE, mime),
             (header::CACHE_CONTROL, "public, max-age=31536000, immutable".into()),
@@ -151,20 +156,26 @@ pub async fn logo_get(State(st): State<Shared>) -> R<Response> {
         ],
         data,
     )
-        .into_response())
+        .into_response()
 }
 
-pub async fn logo_put(a: Admin, State(st): State<Shared>, h: HeaderMap, body: Bytes) -> R<Json<Value>> {
+/// The upload's image type, from the allowed list only.
+pub(crate) fn image_type(h: &HeaderMap) -> R<String> {
     let mime = h
         .get(header::CONTENT_TYPE)
         .and_then(|v| v.to_str().ok())
         .and_then(|v| v.split(';').next())
         .map(|v| v.trim().to_ascii_lowercase())
         .unwrap_or_default();
-    let mime = mime.as_str();
-    if !LOGO_TYPES.contains(&mime) {
+    if !LOGO_TYPES.contains(&mime.as_str()) {
         return Err(bad("PNG, JPEG, WebP ya da SVG yükleyin"));
     }
+    Ok(mime)
+}
+
+pub async fn logo_put(a: Admin, State(st): State<Shared>, h: HeaderMap, body: Bytes) -> R<Json<Value>> {
+    let mime = image_type(&h)?;
+    let mime = mime.as_str();
     if body.is_empty() || body.len() > LOGO_MAX {
         return Err(bad("logo en fazla 512 KB olabilir"));
     }

@@ -1,5 +1,6 @@
 import { Cloud, CloudDrizzle, CloudFog, CloudLightning, CloudMoon, CloudRain, CloudSnow, CloudSun, Moon, Sun } from 'lucide-react'
-import type { Branding, Ev, PairedState, Weather } from '../api'
+import type { Branding, Ev, Look, PairedState, Weather } from '../api'
+import { DEFAULT_LOOK } from '../api'
 import { fmtDay, fmtTime } from '../api'
 import { t } from '../i18n'
 
@@ -17,6 +18,37 @@ export function analyze(events: Ev[], nowS: number) {
 const LABEL: Record<Status, string> = { free: 'Müsait', soon: 'Birazdan dolu', busy: 'Dolu' }
 const BOOK_OPTIONS = [15, 30, 60]
 
+/** Mixes a #rrggbb colour toward white (f > 0) or black (f < 0). */
+function shade(hex: string, f: number, alpha = 1) {
+  const n = parseInt(hex.slice(1), 16)
+  const mix = (c: number) => Math.round(f > 0 ? c + (255 - c) * f : c * (1 + f))
+  return `rgba(${mix(n >> 16)},${mix((n >> 8) & 255)},${mix(n & 255)},${alpha})`
+}
+
+/** Status background from the look: tinted photo, flat colour or the default glow. */
+export function toneStyle(l: Look, status: Status): React.CSSProperties {
+  const c = l[status]
+  if (l.bg) {
+    const tint = shade(c, 0, l.tint / 100)
+    return { background: `linear-gradient(${tint}, ${tint}), url(/api/assets/${l.bg}) center / cover` }
+  }
+  if (l.style === 'solid') return { background: c }
+  return { background: `radial-gradient(130% 100% at 0% 0%, ${shade(c, 0.22)} 0%, ${c} 50%, ${shade(c, -0.4)} 100%)` }
+}
+
+/** Speaker slots run back to back from the start; returns the one running now and the next. */
+export function speakers(ev: Ev, nowS: number) {
+  let at = ev.starts_at
+  for (let i = 0; i < (ev.agenda?.length ?? 0); i++) {
+    const s = ev.agenda![i]
+    // Slots past the meeting's end (planned too long, or ended early) never show.
+    const end = Math.min(at + s.m * 60, ev.ends_at)
+    if (nowS < end) return nowS >= at ? { now: s, until: end, next: end < ev.ends_at ? ev.agenda![i + 1] : undefined } : null
+    at = end
+  }
+  return null
+}
+
 type Props = {
   state: PairedState
   now: number
@@ -28,7 +60,8 @@ type Props = {
 /** Pure render of a door screen. Sized in container units so the panel's live preview is pixel-identical. */
 export function RoomScreen({ state, now, onBook, onEnd, pending }: Props) {
   const nowS = Math.floor(now / 1000)
-  const top = (title: string, sub?: string) => <TopBar branding={state.branding} title={title} sub={sub} nowS={nowS} />
+  const look = { ...DEFAULT_LOOK, ...state.look }
+  const top = (title: string, sub?: string) => <TopBar branding={state.branding} look={look} title={title} sub={sub} nowS={nowS} />
 
   if (state.override) {
     return (
@@ -58,7 +91,12 @@ export function RoomScreen({ state, now, onBook, onEnd, pending }: Props) {
 
   const { current, next, status, sorted } = analyze(state.events, nowS)
   const fits = BOOK_OPTIONS.filter((m) => !next || nowS + m * 60 <= next.starts_at)
-  const cap = state.room.capacity ? t('{n} kişilik', { n: state.room.capacity }) : undefined
+  const cap = look.capacity && state.room.capacity ? t('{n} kişilik', { n: state.room.capacity }) : undefined
+  // Leave out the next meeting only where the screen already names it.
+  const nextShown = status === 'soon' || (!!current && look.timeline)
+  const upcoming = sorted.filter((e) => e.starts_at > nowS && !(nextShown && e === next)).slice(0, 3)
+  // A speaker card needs room: the status word shrinks to make it.
+  const dense = !!current && look.m_speakers && !!current.agenda?.length
 
   let ring: { pct: number; value: number; caption: string } | null = null
   if (current) {
@@ -73,27 +111,32 @@ export function RoomScreen({ state, now, onBook, onEnd, pending }: Props) {
   }
 
   return (
-    <div className={`screen tone-${status}`}>
+    <div className={`screen tone-${status}${look.note ? ' has-note' : ''}${dense ? ' dense' : ''}`} style={toneStyle(look, status)}>
       {top(state.room.name, cap)}
 
       <div className="scr-main">
         <div className="scr-status">{t(LABEL[status])}</div>
         {current ? (
-          <div className="scr-sub">
-            <strong>{current.title}</strong>
-            {[current.organizer, t('Bitiş {t}', { t: fmtTime(current.ends_at) })].filter(Boolean).join(' · ')}
-          </div>
+          <Meeting ev={current} look={look} nowS={nowS} />
         ) : status === 'soon' && next ? (
-          <div className="scr-sub">
-            <strong>{next.title}</strong>
-            {t('Başlangıç {t}', { t: fmtTime(next.starts_at) })}
-          </div>
+          <Meeting ev={next} look={look} nowS={nowS} soon />
         ) : (
           <div className="scr-sub">{next ? t('Sonraki toplantı {t}', { t: fmtTime(next.starts_at) }) : t('Bugün başka toplantı yok')}</div>
         )}
       </div>
 
       {ring && <Ring {...ring} />}
+
+      {look.upcoming && upcoming.length > 0 && (
+        <div className="scr-upcoming">
+          <span>{t('Sonraki toplantılar')}</span>
+          {upcoming.map((e) => (
+            <div key={e.id}>
+              <b>{fmtTime(e.starts_at)}</b> {e.title}
+            </div>
+          ))}
+        </div>
+      )}
 
       {(onBook || onEnd) && (
         <div className="scr-actions">
@@ -117,13 +160,44 @@ export function RoomScreen({ state, now, onBook, onEnd, pending }: Props) {
         </div>
       )}
 
-      <Timeline events={sorted} nowS={nowS} next={current ? next : undefined} />
+      {look.timeline && <Timeline events={sorted} nowS={nowS} next={current ? next : undefined} />}
+      {look.note && <div className="scr-note">{look.note}</div>}
+    </div>
+  )
+}
+
+/** The meeting in focus: logo, title, time, organizer and the speaker on now, each optional. */
+function Meeting({ ev, look, nowS, soon }: { ev: Ev; look: Look; nowS: number; soon?: boolean }) {
+  const sp = look.m_speakers && !soon ? speakers(ev, nowS) : null
+  const time = soon ? t('Başlangıç {t}', { t: fmtTime(ev.starts_at) }) : `${fmtTime(ev.starts_at)} – ${fmtTime(ev.ends_at)}`
+  const line = [look.m_time && time, look.m_organizer && ev.organizer].filter(Boolean).join(' · ')
+  return (
+    <div className="scr-sub">
+      {(look.m_title || (look.m_logo && ev.logo)) && (
+        <strong>
+          {look.m_logo && ev.logo && <img className="scr-evlogo" src={`/api/assets/${ev.logo}`} alt="" />}
+          {look.m_title && ev.title}
+        </strong>
+      )}
+      {line}
+      {sp && (
+        <div className="scr-speaker">
+          <b>{t('Şimdi')}</b> {sp.now.who}
+          {sp.now.topic ? ` · ${sp.now.topic}` : ''} <small>{t('Bitiş {t}', { t: fmtTime(sp.until) })}</small>
+          {sp.next && (
+            <div className="scr-speaker-next">
+              {t('Sonra')}: {sp.next.who}
+              {sp.next.topic ? ` · ${sp.next.topic}` : ''}
+            </div>
+          )}
+        </div>
+      )}
     </div>
   )
 }
 
 /** Logo (or company name) beside the room; weather and clock on the right. */
-function TopBar({ branding, title, sub, nowS }: { branding?: Branding; title: string; sub?: string; nowS: number }) {
+function TopBar({ branding, look, title, sub, nowS }: { branding?: Branding; look: Look; title: string; sub?: string; nowS: number }) {
   return (
     <div className="scr-top">
       <div className="scr-left">
@@ -138,11 +212,13 @@ function TopBar({ branding, title, sub, nowS }: { branding?: Branding; title: st
         </div>
       </div>
       <div className="scr-right">
-        {branding?.weather && <WeatherChip w={branding.weather} />}
-        <div className="scr-clock">
-          {fmtTime(nowS)}
-          <small>{fmtDay(nowS)}</small>
-        </div>
+        {look.weather && branding?.weather && <WeatherChip w={branding.weather} />}
+        {(look.clock || look.date) && (
+          <div className="scr-clock">
+            {look.clock && fmtTime(nowS)}
+            {look.date && (look.clock ? <small>{fmtDay(nowS)}</small> : fmtDay(nowS))}
+          </div>
+        )}
       </div>
     </div>
   )

@@ -24,6 +24,7 @@ const LABELS: Record<string, string> = {
   'device.error': 'Ekranda hata',
   'command.send': 'Komut gönderildi',
   'event.create': 'Toplantı eklendi',
+  'event.update': 'Toplantı güncellendi',
   'event.delete': 'Toplantı silindi',
   'event.book': 'Kapıdan rezervasyon',
   'event.end_early': 'Toplantı erken bitirildi',
@@ -33,6 +34,8 @@ const LABELS: Record<string, string> = {
   'settings.update': 'Ayarlar değişti',
   'settings.logo_update': 'Logo yüklendi',
   'settings.logo_delete': 'Logo kaldırıldı',
+  'settings.look': 'Görünüm değişti',
+  'settings.image': 'Görsel yüklendi',
   'server.start': 'Sunucu başladı',
   'server.stop': 'Sunucu durdu',
 }
@@ -51,7 +54,7 @@ const KEYS: Record<string, string> = {
   name: 'ad', room: 'oda', room_id: 'oda', title: 'başlık', capacity: 'kapasite', minutes: 'dakika',
   starts_at: 'başlangıç', ends_at: 'bitiş', reason: 'neden', seconds: 'süre (sn)', cmd: 'komut', arg: 'değer',
   targets: 'hedef', delivered: 'ulaşan', platform: 'platform', error: 'hata', company: 'şirket', city: 'şehir',
-  logo_mono: 'beyaz logo', display_lang: 'ekran dili', type: 'tür', bytes: 'bayt', endpoint: 'uç nokta', version: 'sürüm', tls: 'TLS', allow: 'izinli ağlar',
+  logo_mono: 'beyaz logo', display_lang: 'ekran dili', own: 'kendi', type: 'tür', bytes: 'bayt', endpoint: 'uç nokta', version: 'sürüm', tls: 'TLS', allow: 'izinli ağlar',
 }
 const value = (k: string, v: unknown) =>
   (k === 'starts_at' || k === 'ends_at') && typeof v === 'number' ? fmtDateTime(v) : typeof v === 'boolean' ? (v ? t('evet') : t('hayır')) : typeof v === 'object' ? JSON.stringify(v) : String(v)

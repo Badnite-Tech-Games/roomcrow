@@ -14,8 +14,13 @@ olduğunu, kalan süreyi ve sıradaki toplantıyı gösterir. Kapıdan 15–60 d
 yapılabilir, süren toplantı erken bitirilebilir. Her şey tek bir web panelinden yönetilir.
 
 **Kapı ekranı**
-- Durum rengi, toplantı adı, düzenleyen, geri sayım halkası, gün zaman çizelgesi
-- Üst şeritte şirket logosu, oda adı ve kapasitesi, hava durumu ve saat
+- Durum rengi, toplantı adı, saat aralığı, düzenleyen, geri sayım halkası, gün zaman çizelgesi
+- Üst şeritte şirket logosu, oda adı ve kapasitesi, hava durumu, tarih ve saat
+- Toplantıya göre isteğe bağlı: toplantıyı yapan firmanın logosu ve saate göre sırayla konuşanlar
+  (ilk 30 dakika bir kişi, sonraki 1 saat başka biri); ekran o an konuşanı gösterir
+- **Kendi görünümünüz**: durum renkleri, ışıltılı ya da düz zemin, arka plan fotoğrafı ve her
+  widget (saat, tarih, hava durumu, kapasite, zaman çizelgesi, sıradaki toplantılar, alt bilgi)
+  ayrı ayrı açılıp kapanır; tüm odalar için bir kez ya da odaya özel
 - Kapıdan hızlı rezervasyon ve *erken bitir*
 - Ağ koptuğunda bildiği son programı göstermeye devam eder
 - Dikey ve yatay; 7 inç tabletten televizyona kadar
@@ -62,6 +67,10 @@ yapılabilir, süren toplantı erken bitirilebilir. Her şey tek bir web panelin
 |---|---|
 | ![Odalar](docs/screenshots/tr/admin-rooms.png) | ![Ayarlar](docs/screenshots/tr/admin-settings.png) |
 
+| Logolu ve konuşmacılı toplantı | Canlı önizlemeli kapı ekranı görünümü |
+|---|---|
+| ![Toplantı](docs/screenshots/tr/admin-event.png) | ![Görünüm](docs/screenshots/tr/admin-look.png) |
+
 | Logolu giriş sayfası | TLS parmak izi ve Hakkında |
 |---|---|
 | ![Giriş](docs/screenshots/tr/admin-login.png) | ![Hakkında](docs/screenshots/tr/admin-about.png) |
@@ -86,7 +95,7 @@ Raspberry Pi 4/5 ya da küçük bir sanal makine. Uygun dosyayı
    Program `C:\Program Files\Roomcrow` altına kopyalanır, **Roomcrow** servisi kurulur
    (otomatik başlar, çökerse yeniden başlar, düşük yetkili *LocalService* hesabıyla çalışır),
    `C:\ProgramData\Roomcrow` klasörü yalnız SYSTEM, Yöneticiler ve servise açık bırakılır,
-   Windows Güvenlik Duvarı'nda port yalnız yerel alt ağa açılır.
+   Windows Güvenlik Duvarı'nda port yalnız özel ağlara (ya da `--allow` listenize) açılır; bkz. [Ağ ve portlar](#ağ-ve-portlar).
 3. Tek kullanımlık kurulum kodunu okuyun:
    ```powershell
    Get-Content C:\ProgramData\Roomcrow\setup-code.txt
@@ -136,6 +145,25 @@ Gözetimsiz ekranlar için:
 - **Android tabletler**: herhangi bir kiosk tarayıcısı ya da ekran sabitleme açık Chrome ile
   `https://<sunucu>:8787/display`. Device Owner modu, ağda otomatik bulma ve uzaktan yeniden
   başlatma içeren kiosk uygulaması [2. aşamada](ROADMAP.md).
+
+### Ağ ve portlar
+
+Ekranlar ve yöneticiler sunucudan farklı VLAN'larda olabilir; hiçbir şey aynı yayın alanını
+gerektirmez.
+
+| Port | Yön | Ne için |
+|---|---|---|
+| TCP 8787 (`--port`) | gelen; ekran ve yönetici VLAN'larından | panel, API ve ekranların WebSocket bağlantısı (HTTPS ve WSS) |
+| UDP 5353 | gelen; yalnız aynı VLAN | isteğe bağlı mDNS duyurusu; yönlendiriciler bunu geçirmez, başka VLAN'daki ekran adresi doğrudan açar |
+| TCP 443 | giden; `api.open-meteo.com` ve `geocoding-api.open-meteo.com` | isteğe bağlı hava durumu |
+
+- Sunucu varsayılan olarak tüm özel ağları kabul eder: 10.0.0.0/8, 172.16.0.0/12,
+  192.168.0.0/16 ve IPv6 karşılıkları. Yönlendirilen VLAN'lar ek ayarsız çalışır. Windows
+  kurulumu güvenlik duvarını da aynı aralıklara açar.
+- Başka aralıklar (örneğin 100.64.0.0/10 üzerindeki bir VPN) için `--allow` kullanın, her ağ
+  için bir kez. Bu liste varsayılanların yerine geçer; bağlanacak her aralığı yazın.
+- Başka VLAN'daki tablette `https://<sunucu-ip>:8787/display` adresini açın ya da sunucuya bir
+  DNS adı verin. VLAN'lar arası güvenlik duvarında yalnız sunucuya giden TCP 8787 açık olmalı.
 
 ### Kaldırma
 
@@ -210,8 +238,8 @@ atıp gidiş-dönüş süresini ölçer. 60 saniye sessiz kalan bağlantı kapat
 | Oturum | kurulum, giriş, hatalı şifre, çıkış |
 | Ekranlar | kayıt, eşleştirme, hatalı eşleştirme kodu, ad ya da oda değişikliği, eşleştirme kaldırma, bağlanma, ayrılma (neden ve süreyle), betik hatası |
 | Komutlar | her komut ve duyuru, kaç ekrana ulaştığıyla |
-| Takvim | toplantı ekleme, silme, kapıdan rezervasyon, erken bitirme |
-| Ayarlar | ayarlar, logo, sunucu başlama ve durma |
+| Takvim | toplantı ekleme, düzenleme, silme, kapıdan rezervasyon, erken bitirme |
+| Ayarlar | ayarlar, logo, kapı ekranı görünümü, yüklenen görseller, sunucu başlama ve durma |
 
 Kayıtlar 90 gün saklanır. Sunucu günlüğü konsola, Linux'ta journal'a, Windows servisinde veri
 klasöründeki `roomcrow.log` dosyasına yazılır.
@@ -276,7 +304,7 @@ Vite API isteklerini yerel sunucuya iletir.
 
 | Klasör | İçerik |
 |---|---|
-| `server/src` | `main.rs` açılış ve sunum, `api.rs` REST, `ws.rs` WebSocket ve sağlık, `security.rs` izin listesi, hız sınırı ve başlıklar, `tls.rs`, `audit.rs`, `branding.rs`, `discovery.rs`, `service.rs` |
+| `server/src` | `main.rs` açılış ve sunum, `api.rs` REST, `ws.rs` WebSocket ve sağlık, `security.rs` izin listesi, hız sınırı ve başlıklar, `tls.rs`, `audit.rs`, `branding.rs`, `look.rs`, `discovery.rs`, `service.rs` |
 | `server/migrations` | SQLite şeması |
 | `web-ui/src/display` | Kapı ekranı |
 | `web-ui/src/admin` | Panel: durum, ekranlar, odalar, kayıtlar, ayarlar |

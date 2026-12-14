@@ -1,6 +1,6 @@
 use crate::{
     audit::{self, record},
-    branding,
+    branding, look,
     security::canonical,
     db::{self, now, random_token, sha256},
     ws::{self, notify_room},
@@ -14,7 +14,7 @@ use axum::{
     extract::{ConnectInfo, FromRequestParts, Path, State},
     http::{header, request::Parts, HeaderMap, StatusCode},
     response::{IntoResponse, Response},
-    routing::{delete, get, patch, post},
+    routing::{get, patch, post},
     Json, Router,
 };
 use serde::{Deserialize, Serialize};
@@ -48,7 +48,11 @@ pub fn router(st: Shared) -> Router {
         .route("/api/rooms", get(rooms).post(room_create))
         .route("/api/rooms/{id}", patch(room_update).delete(room_delete))
         .route("/api/rooms/{id}/events", get(events).post(event_create))
-        .route("/api/events/{id}", delete(event_delete))
+        .route("/api/events/{id}", patch(event_update).delete(event_delete))
+        .route("/api/look", get(look::general_get).put(look::general_put))
+        .route("/api/rooms/{id}/look", get(look::room_get).put(look::room_put))
+        .route("/api/assets", post(look::asset_put))
+        .route("/api/assets/{id}", get(look::asset_get))
         .route("/api/devices", get(devices))
         .route("/api/devices/{id}", patch(device_update).delete(device_delete))
         .route("/api/devices/{id}/state", get(device_state))
@@ -352,6 +356,8 @@ async fn room_delete(a: Admin, State(st): State<Shared>, Path(id): Path<i64>) ->
 
 // ---------- events ----------
 
+const EVENT_COLS: &str = "id, title, organizer, starts_at, ends_at, logo, agenda";
+
 #[derive(Serialize, sqlx::FromRow)]
 struct Event {
     id: i64,
@@ -359,6 +365,23 @@ struct Event {
     organizer: Option<String>,
     starts_at: i64,
     ends_at: i64,
+    logo: Option<i64>,
+    #[serde(serialize_with = "raw_json")]
+    agenda: Option<String>,
+}
+
+/// Agenda is stored as JSON text and sent as JSON.
+fn raw_json<S: serde::Serializer>(v: &Option<String>, s: S) -> Result<S::Ok, S::Error> {
+    v.as_deref().and_then(|t| serde_json::from_str::<Value>(t).ok()).serialize(s)
+}
+
+/// One speaker slot; slots run back to back from the meeting's start.
+#[derive(Serialize, Deserialize)]
+struct Slot {
+    m: i64,
+    who: String,
+    #[serde(default)]
+    topic: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -367,11 +390,44 @@ struct EventReq {
     organizer: Option<String>,
     starts_at: i64,
     ends_at: i64,
+    #[serde(default)]
+    logo: Option<i64>,
+    #[serde(default)]
+    agenda: Option<Vec<Slot>>,
+}
+
+/// Validated optional fields of an event: organizer, logo, agenda as JSON text.
+async fn event_extras(st: &Shared, r: &EventReq) -> R<(Option<String>, Option<i64>, Option<String>)> {
+    let organizer = r.organizer.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(clean_name).transpose()?;
+    if let Some(id) = r.logo {
+        let n: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM assets WHERE id = ?").bind(id).fetch_one(&st.db).await?;
+        if n == 0 {
+            return Err(bad("görsel bulunamadı"));
+        }
+    }
+    let agenda = match &r.agenda {
+        Some(slots) if !slots.is_empty() => {
+            if slots.len() > 20 {
+                return Err(bad("en fazla 20 konuşmacı"));
+            }
+            let mut clean = Vec::with_capacity(slots.len());
+            for s in slots {
+                let topic = s.topic.as_deref().map(str::trim).filter(|t| !t.is_empty()).map(clean_name).transpose()?;
+                if !(1..=600).contains(&s.m) {
+                    return Err(bad("konuşma süresi 1–600 dakika olmalı"));
+                }
+                clean.push(Slot { m: s.m, who: clean_name(&s.who)?, topic });
+            }
+            Some(serde_json::to_string(&clean).unwrap_or_default())
+        }
+        _ => None,
+    };
+    Ok((organizer, r.logo, agenda))
 }
 
 async fn events(_: Admin, State(st): State<Shared>, Path(room): Path<i64>) -> R<Json<Vec<Event>>> {
     let rows = sqlx::query_as(
-        "SELECT id, title, organizer, starts_at, ends_at FROM events WHERE room_id = ? AND ends_at > ? ORDER BY starts_at LIMIT 500",
+        &format!("SELECT {EVENT_COLS} FROM events WHERE room_id = ? AND ends_at > ? ORDER BY starts_at LIMIT 500"),
     )
     .bind(room)
     .bind(now() - 86400)
@@ -381,7 +437,8 @@ async fn events(_: Admin, State(st): State<Shared>, Path(room): Path<i64>) -> R<
 }
 
 /// Inserts unless the slot overlaps an existing event in the room.
-async fn insert_event(st: &Shared, room: i64, title: &str, organizer: Option<&str>, start: i64, end: i64) -> R<i64> {
+/// `extra` is the optional logo and agenda (JSON text), written in the same statement.
+async fn insert_event(st: &Shared, room: i64, title: &str, organizer: Option<&str>, start: i64, end: i64, extra: (Option<i64>, Option<&str>)) -> R<i64> {
     // 2000-01-01 .. 2100-01-01 keeps arithmetic and JS dates safe.
     let in_range = |t: i64| (946_684_800..4_102_444_800).contains(&t);
     if !in_range(start) || !in_range(end) || end <= start || end - start > 24 * 3600 {
@@ -389,8 +446,8 @@ async fn insert_event(st: &Shared, room: i64, title: &str, organizer: Option<&st
     }
     // One statement, so two simultaneous bookings cannot both pass the overlap check.
     let id: Option<i64> = sqlx::query_scalar(
-        "INSERT INTO events (room_id, title, organizer, starts_at, ends_at)
-         SELECT ?1, ?2, ?3, ?4, ?5
+        "INSERT INTO events (room_id, title, organizer, starts_at, ends_at, logo, agenda)
+         SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7
          WHERE EXISTS (SELECT 1 FROM rooms WHERE id = ?1)
            AND NOT EXISTS (SELECT 1 FROM events WHERE room_id = ?1 AND starts_at < ?5 AND ends_at > ?4)
          RETURNING id",
@@ -400,6 +457,8 @@ async fn insert_event(st: &Shared, room: i64, title: &str, organizer: Option<&st
     .bind(organizer)
     .bind(start)
     .bind(end)
+    .bind(extra.0)
+    .bind(extra.1)
     .fetch_optional(&st.db)
     .await?;
     let id = id.ok_or(ApiError(StatusCode::CONFLICT, "bu saatte oda dolu"))?;
@@ -409,11 +468,48 @@ async fn insert_event(st: &Shared, room: i64, title: &str, organizer: Option<&st
 
 async fn event_create(a: Admin, State(st): State<Shared>, Path(room): Path<i64>, Json(r): Json<EventReq>) -> R<Json<Value>> {
     let title = clean_name(&r.title)?;
-    let organizer = r.organizer.as_deref().map(str::trim).filter(|s| !s.is_empty());
-    let id = insert_event(&st, room, &title, organizer, r.starts_at, r.ends_at).await?;
+    let (organizer, logo, agenda) = event_extras(&st, &r).await?;
+    let id = insert_event(&st, room, &title, organizer.as_deref(), r.starts_at, r.ends_at, (logo, agenda.as_deref())).await?;
     let detail = json!({ "room": room, "title": title, "starts_at": r.starts_at, "ends_at": r.ends_at });
     a.log(&st, "event.create", Some(&id.to_string()), detail).await;
     Ok(Json(json!({ "id": id })))
+}
+
+async fn event_update(a: Admin, State(st): State<Shared>, Path(id): Path<i64>, Json(r): Json<EventReq>) -> R<Json<Value>> {
+    let title = clean_name(&r.title)?;
+    let (organizer, logo, agenda) = event_extras(&st, &r).await?;
+    let (start, end) = (r.starts_at, r.ends_at);
+    let in_range = |t: i64| (946_684_800..4_102_444_800).contains(&t);
+    if !in_range(start) || !in_range(end) || end <= start || end - start > 24 * 3600 {
+        return Err(bad("bitiş başlangıçtan sonra ve en fazla 24 saat içinde olmalı"));
+    }
+    // Same overlap rule as a new meeting, ignoring the meeting itself.
+    let room: Option<i64> = sqlx::query_scalar(
+        "UPDATE events SET title = ?2, organizer = ?3, starts_at = ?4, ends_at = ?5, logo = ?6, agenda = ?7
+         WHERE id = ?1 AND NOT EXISTS (SELECT 1 FROM events o WHERE o.room_id = events.room_id AND o.id <> ?1
+                                      AND o.starts_at < ?5 AND o.ends_at > ?4)
+         RETURNING room_id",
+    )
+    .bind(id)
+    .bind(&title)
+    .bind(&organizer)
+    .bind(start)
+    .bind(end)
+    .bind(logo)
+    .bind(&agenda)
+    .fetch_optional(&st.db)
+    .await?;
+    let room = match room {
+        Some(r) => r,
+        None => {
+            let exists: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM events WHERE id = ?").bind(id).fetch_one(&st.db).await?;
+            return Err(if exists == 0 { NOT_FOUND } else { ApiError(StatusCode::CONFLICT, "bu saatte oda dolu") });
+        }
+    };
+    let detail = json!({ "room": room, "title": title, "starts_at": start, "ends_at": end });
+    a.log(&st, "event.update", Some(&id.to_string()), detail).await;
+    notify_room(&st, room).await;
+    Ok(Json(json!({ "ok": true })))
 }
 
 async fn event_delete(a: Admin, State(st): State<Shared>, Path(id): Path<i64>) -> R<Json<Value>> {
@@ -694,19 +790,17 @@ async fn display_state(st: &Shared, id: &str) -> R<Value> {
     // Current and upcoming first, so past meetings can never push them out of the limit.
     let mut events: Vec<Event> = vec![];
     if let Some(r) = &room {
-        events = sqlx::query_as(
-            "SELECT id, title, organizer, starts_at, ends_at FROM events
-             WHERE room_id = ? AND ends_at > ? AND starts_at < ? ORDER BY starts_at LIMIT 50",
-        )
+        events = sqlx::query_as(&format!(
+            "SELECT {EVENT_COLS} FROM events WHERE room_id = ? AND ends_at > ? AND starts_at < ? ORDER BY starts_at LIMIT 50"
+        ))
         .bind(r.id)
         .bind(t)
         .bind(t + 24 * 3600)
         .fetch_all(&st.db)
         .await?;
-        let past: Vec<Event> = sqlx::query_as(
-            "SELECT id, title, organizer, starts_at, ends_at FROM events
-             WHERE room_id = ? AND ends_at <= ? AND ends_at > ? ORDER BY starts_at DESC LIMIT 30",
-        )
+        let past: Vec<Event> = sqlx::query_as(&format!(
+            "SELECT {EVENT_COLS} FROM events WHERE room_id = ? AND ends_at <= ? AND ends_at > ? ORDER BY starts_at DESC LIMIT 30"
+        ))
         .bind(r.id)
         .bind(t)
         .bind(t - 12 * 3600)
@@ -721,6 +815,7 @@ async fn display_state(st: &Shared, id: &str) -> R<Value> {
         "events": events,
         "override": d.override_msg,
         "branding": branding::payload(st).await?,
+        "look": look::for_room(&st.db, room.as_ref().map(|r| r.id)).await?,
         "now": t,
     }))
 }
@@ -749,7 +844,7 @@ async fn display_book(d: Device, State(st): State<Shared>, Json(r): Json<BookReq
     let start = now();
     // Stored as text, so written in the door's language; the panel shows it as is.
     let title = if crate::branding::display_lang(&st.db).await? == "en" { "Quick booking" } else { "Hızlı rezervasyon" };
-    let eid = insert_event(&st, room, title, None, start, start + r.minutes * 60).await?;
+    let eid = insert_event(&st, room, title, None, start, start + r.minutes * 60, (None, None)).await?;
     let detail = json!({ "room": room, "minutes": r.minutes });
     record(&st, &format!("ekran:{}", d.name), d.ip, "event.book", Some(&eid.to_string()), detail).await;
     Ok(Json(json!({ "id": eid })))

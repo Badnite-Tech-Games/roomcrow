@@ -27,7 +27,57 @@ export async function api<T = any>(path: string, opts: { method?: string; body?:
 export const wsUrl = (p: string) => `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}${p}`
 
 export type Room = { id: number; name: string; capacity: number | null }
-export type Ev = { id: number; title: string; organizer: string | null; starts_at: number; ends_at: number }
+export type Slot = { m: number; who: string; topic?: string | null }
+export type Ev = {
+  id: number
+  title: string
+  organizer: string | null
+  starts_at: number
+  ends_at: number
+  logo?: number | null
+  agenda?: Slot[] | null
+}
+/** Door-screen appearance; mirrors server/src/look.rs. */
+export type Look = {
+  free: string
+  soon: string
+  busy: string
+  style: 'gradient' | 'solid'
+  bg: number | null
+  tint: number
+  clock: boolean
+  date: boolean
+  weather: boolean
+  capacity: boolean
+  timeline: boolean
+  upcoming: boolean
+  note: string
+  m_title: boolean
+  m_time: boolean
+  m_organizer: boolean
+  m_logo: boolean
+  m_speakers: boolean
+}
+export const DEFAULT_LOOK: Look = {
+  free: '#178a42',
+  soon: '#e07c00',
+  busy: '#d02b20',
+  style: 'gradient',
+  bg: null,
+  tint: 70,
+  clock: true,
+  date: true,
+  weather: true,
+  capacity: true,
+  timeline: true,
+  upcoming: false,
+  note: '',
+  m_title: true,
+  m_time: true,
+  m_organizer: true,
+  m_logo: true,
+  m_speakers: true,
+}
 export type Health = {
   v?: string
   ua?: string
@@ -64,6 +114,7 @@ export type PairedState = {
   events: Ev[]
   override: string | null
   branding?: Branding
+  look?: Look
   now: number
 }
 export type DisplayState = { paired: false; pairing: { code: string; expires: number }; lang?: 'tr' | 'en'; now: number } | PairedState

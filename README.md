@@ -14,8 +14,13 @@ left and what comes next. People can book the room for 15 to 60 minutes or end a
 right at the door. Everything is managed from one web panel.
 
 **Door screen**
-- Status colour, meeting title, organiser, countdown ring, day timeline
-- Company logo, room name and capacity, local weather and clock in the top bar
+- Status colour, meeting title, time range, organiser, countdown ring, day timeline
+- Company logo, room name and capacity, local weather, date and clock in the top bar
+- Optional per meeting: the logo of the company holding it, and speakers who take turns by the
+  clock (30 minutes for one person, an hour for the next); the screen shows who is on now
+- **Your look**: status colours, glow or flat background, a background photo, and every widget
+  (clock, date, weather, capacity, timeline, next meetings, a footer line) switched on or off;
+  set once for all rooms, or per room
 - Quick booking and *end early* at the door
 - Keeps showing the last known schedule when the network drops
 - Portrait and landscape, from 7" tablets to TVs
@@ -60,6 +65,10 @@ right at the door. Everything is managed from one web panel.
 |---|---|
 | ![Rooms](docs/screenshots/admin-rooms.png) | ![Settings](docs/screenshots/admin-settings.png) |
 
+| Meeting with logo and speakers | Door screen look with live preview |
+|---|---|
+| ![Meeting](docs/screenshots/admin-event.png) | ![Look](docs/screenshots/admin-look.png) |
+
 | Sign-in with your logo | TLS fingerprint and About |
 |---|---|
 | ![Sign-in](docs/screenshots/admin-login.png) | ![About](docs/screenshots/admin-about.png) |
@@ -84,7 +93,7 @@ a Linux machine, a Raspberry Pi 4 or 5, or a small VM. Get the file for it from
    This copies the program to `C:\Program Files\Roomcrow`, creates the **Roomcrow** service
    (automatic start, restart on failure, runs as the low-privilege *LocalService* account),
    restricts `C:\ProgramData\Roomcrow` to SYSTEM, Administrators and the service, and opens the
-   port in Windows Firewall for the local subnet only.
+   port in Windows Firewall for private networks only (or your `--allow` list); see [Network and ports](#network-and-ports).
 3. Read the one-time setup code:
    ```powershell
    Get-Content C:\ProgramData\Roomcrow\setup-code.txt
@@ -132,6 +141,24 @@ For unattended screens:
 - **Android tablets**: any kiosk browser, or Chrome with screen pinning, on
   `https://<server>:8787/display`. A dedicated kiosk app with Device Owner mode, network
   discovery and remote reboot is planned for [Phase 2](ROADMAP.md).
+
+### Network and ports
+
+Screens and admins may sit on other VLANs than the server; nothing needs a broadcast domain.
+
+| Port | Direction | Needed for |
+|---|---|---|
+| TCP 8787 (`--port`) | inbound, from the screen and admin VLANs | panel, API and the screens' WebSocket (HTTPS and WSS) |
+| UDP 5353 | inbound, same VLAN only | optional mDNS announcement; routers do not forward it, so screens on other VLANs simply open the address |
+| TCP 443 | outbound to `api.open-meteo.com` and `geocoding-api.open-meteo.com` | optional weather |
+
+- By default the server accepts every private range: 10.0.0.0/8, 172.16.0.0/12,
+  192.168.0.0/16 and their IPv6 counterparts, so routed VLANs work out of the box. The Windows
+  installer opens the firewall for the same ranges.
+- Other ranges (for example a VPN on 100.64.0.0/10) need `--allow`, repeated for each network.
+  The list then replaces the defaults, so name every range that should connect.
+- On another VLAN, open `https://<server-ip>:8787/display` on the tablet, or give the server a
+  DNS name. Inter-VLAN firewalls only need TCP 8787 towards the server.
 
 ### Remove
 
@@ -207,8 +234,8 @@ The **Log** page lists, with time, actor and address:
 | Sign-in | setup, login, failed login, logout |
 | Screens | registered, paired, wrong pairing code, renamed or moved, unpaired, connected, disconnected (with reason and duration), script error |
 | Commands | every command and announcement, with how many screens received it |
-| Calendar | meeting created, deleted, booked at the door, ended early |
-| Settings | settings, logo, server start and stop |
+| Calendar | meeting created, edited, deleted, booked at the door, ended early |
+| Settings | settings, logo, door screen look, uploaded images, server start and stop |
 
 Entries are kept for 90 days. Server logs go to the console, to the journal on Linux, or to
 `roomcrow.log` in the data folder for the Windows service.
@@ -274,7 +301,7 @@ Vite forwards the API to the local server.
 
 | Folder | Contents |
 |---|---|
-| `server/src` | `main.rs` start-up and serving, `api.rs` REST, `ws.rs` WebSocket hub and health, `security.rs` allowlist, limiter and headers, `tls.rs`, `audit.rs`, `branding.rs`, `discovery.rs`, `service.rs` |
+| `server/src` | `main.rs` start-up and serving, `api.rs` REST, `ws.rs` WebSocket hub and health, `security.rs` allowlist, limiter and headers, `tls.rs`, `audit.rs`, `branding.rs`, `look.rs`, `discovery.rs`, `service.rs` |
 | `server/migrations` | SQLite schema |
 | `web-ui/src/display` | Door screen |
 | `web-ui/src/admin` | Panel: status, screens, rooms, log, settings |

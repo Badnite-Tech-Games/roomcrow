@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Activity, ArrowRight, DoorOpen, Lock, LogOut, MonitorSmartphone, ScrollText, Settings2 } from 'lucide-react'
-import { api, ApiError, wsUrl, type DeviceRow, type Room } from '../api'
+import { api, ApiError, wsUrl, type DeviceRow, type Look, type Room } from '../api'
+import { AppearanceEditor } from './Appearance'
 import { getLang, setLang, t, type Lang } from '../i18n'
 import { DevicesPage } from './Devices'
 import { HealthPage, issues } from './Health'
@@ -242,6 +243,7 @@ type Settings = { company: string | null; city: string | null; logo: number | nu
 
 function SettingsPage({ onLogout, toast, info, onBrand }: { onLogout: () => void; toast: (m: string) => void; info: Info | null; onBrand: () => void }) {
   const [cfg, setCfg] = useState<Settings | null>(null)
+  const [look, setLook] = useState<Look | null>(null)
   const [company, setCompany] = useState('')
   const [city, setCity] = useState('')
   const fileRef = useRef<HTMLInputElement>(null)
@@ -254,6 +256,7 @@ function SettingsPage({ onLogout, toast, info, onBrand }: { onLogout: () => void
   }
   useEffect(() => {
     api<Settings>('/api/settings').then(apply).catch((e) => toast(e.message))
+    api<Look>('/api/look').then(setLook).catch((e) => toast(e.message))
   }, [])
 
   // shortcut: sends every field, so two changes within one round trip can undo each other; fine for one admin.
@@ -368,6 +371,17 @@ function SettingsPage({ onLogout, toast, info, onBrand }: { onLogout: () => void
           </label>
         </div>
         <p className="group-foot">{t('Şirket adı ve logo, ekranların üst şeridinde ve yönetim panelinde Roomcrow yerine görünür. Beyaz gösterim yalnız ekranlarda uygulanır, renkli zeminde en iyi sonucu verir.')}</p>
+
+        <h2 className="group-title">{t('Kapı ekranı görünümü')}</h2>
+        {look && cfg && (
+          <AppearanceEditor
+            value={look}
+            toast={toast}
+            branding={{ company: cfg.company, logo: cfg.logo, logo_mono: cfg.logo_mono, weather: null }}
+            onSave={(l) => api<Look>('/api/look', { method: 'PUT', body: l }).catch((e) => toast(e.message))}
+          />
+        )}
+        <p className="group-foot">{t('Tüm odalar için geçerlidir. Bir odaya kendi görünümünü Odalar sayfasından verebilirsiniz.')}</p>
 
         <h2 className="group-title">{t('Hava durumu')}</h2>
         <div className="group">

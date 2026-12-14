@@ -1,6 +1,8 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Plus, Trash2, Users } from 'lucide-react'
-import { api, fmtDay, fmtTime, type Ev } from '../api'
+import { api, fmtDay, fmtTime, type Branding, type Ev, type Look } from '../api'
+import { AppearanceEditor } from './Appearance'
+import { EventSheet } from './EventSheet'
 import { t } from '../i18n'
 import type { Data } from './Admin'
 
@@ -68,6 +70,7 @@ function RoomDetail({ roomId, data }: { roomId: number; data: Data }) {
   const [events, setEvents] = useState<Ev[]>([])
   const [form, setForm] = useState({ title: '', date: today(), start: '', end: '' })
   const [confirmDelete, setConfirmDelete] = useState(false)
+  const [editing, setEditing] = useState<Ev | null>(null)
 
   useEffect(() => {
     api<Ev[]>(`/api/rooms/${roomId}/events`).then(setEvents).catch((e) => data.toast(e.message))
@@ -144,10 +147,14 @@ function RoomDetail({ roomId, data }: { roomId: number; data: Data }) {
                   {fmtTime(ev.starts_at)}
                   <small>{fmtTime(ev.ends_at)}</small>
                 </span>
-                <span className="agenda-title">
+                <button className="agenda-title" onClick={() => setEditing(ev)}>
                   {ev.title}
-                  {ev.organizer && <small className="muted">{ev.organizer}</small>}
-                </span>
+                  {!!(ev.organizer || ev.agenda?.length) && (
+                    <small className="muted">
+                      {[ev.organizer, ev.agenda?.length ? t('{n} konuşmacı', { n: ev.agenda.length }) : null].filter(Boolean).join(' · ')}
+                    </small>
+                  )}
+                </button>
                 <button
                   className="icon-btn"
                   aria-label={t('Sil')}
@@ -164,6 +171,10 @@ function RoomDetail({ roomId, data }: { roomId: number; data: Data }) {
           </div>
         </section>
       ))}
+
+      <RoomLook roomId={roomId} data={data} />
+
+      {editing && <EventSheet ev={editing} data={data} onClose={() => setEditing(null)} />}
 
       <div className="group">
         {confirmDelete ? (
@@ -189,5 +200,52 @@ function RoomDetail({ roomId, data }: { roomId: number; data: Data }) {
         )}
       </div>
     </div>
+  )
+}
+
+/** This room's own appearance, or the general one when the switch is on. */
+function RoomLook({ roomId, data }: { roomId: number; data: Data }) {
+  const [look, setLook] = useState<{ own: Look | null; general: Look } | null>(null)
+  const [branding, setBranding] = useState<Branding>()
+  useEffect(() => {
+    // Ignore answers for a room the admin has already left.
+    let live = true
+    setLook(null)
+    api(`/api/rooms/${roomId}/look`)
+      .then((l) => live && setLook(l))
+      .catch((e) => data.toast(e.message))
+    api('/api/settings')
+      .then((c) => live && setBranding({ company: c.company, logo: c.logo, logo_mono: c.logo_mono, weather: null }))
+      .catch(() => {})
+    return () => {
+      live = false
+    }
+  }, [roomId]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Once the room follows the general look again, a late edit from the closing editor must not bring its own look back.
+  const inherit = useRef(false)
+  const put = (own: Look | null) => {
+    inherit.current = own === null
+    return api(`/api/rooms/${roomId}/look`, { method: 'PUT', body: own })
+      .then(setLook)
+      .catch((e) => data.toast(e.message))
+  }
+
+  if (!look) return null
+  return (
+    <>
+      <h3 className="group-title">{t('Görünüm')}</h3>
+      <div className="group">
+        <label className="row">
+          <span>{t('Genel görünümü kullan')}</span>
+          <input type="checkbox" className="switch" checked={!look.own} onChange={(e) => put(e.target.checked ? null : look.general)} />
+        </label>
+      </div>
+      {look.own ? (
+        <AppearanceEditor key={roomId} value={look.own} toast={data.toast} branding={branding} onSave={(l) => !inherit.current && put(l)} />
+      ) : (
+        <p className="group-foot">{t('Bu odanın ekranları Ayarlar sayfasındaki görünümü kullanır.')}</p>
+      )}
+    </>
   )
 }

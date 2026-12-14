@@ -33,6 +33,7 @@ pub fn spawn_prune(st: Shared) {
     tokio::spawn(async move {
         loop {
             let _ = sqlx::query("DELETE FROM audit WHERE ts < ?").bind(now() - KEEP_DAYS * 86400).execute(&st.db).await;
+            let _ = crate::look::prune_assets(&st.db).await;
             tokio::time::sleep(Duration::from_secs(6 * 3600)).await;
         }
     });

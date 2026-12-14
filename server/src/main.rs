@@ -3,6 +3,7 @@ mod audit;
 mod branding;
 mod db;
 mod discovery;
+mod look;
 mod security;
 mod service;
 mod tls;
