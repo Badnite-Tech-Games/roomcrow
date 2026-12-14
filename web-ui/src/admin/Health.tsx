@@ -1,7 +1,9 @@
 import { useEffect, useState } from 'react'
+import { Check } from 'lucide-react'
 import { api, fmtDuration, fmtTime, type DeviceRow, type Health } from '../api'
 import { t } from '../i18n'
-import type { Data } from './Admin'
+import type { Data, Page } from './Admin'
+import { HowTo } from './Devices'
 
 type Issue = { text: string; level: 'bad' | 'warn' }
 
@@ -26,7 +28,7 @@ export function issues(d: DeviceRow, serverVersion?: string): Issue[] {
   return out
 }
 
-export function HealthPage({ data, onOpen }: { data: Data; onOpen: (id: string) => void }) {
+export function HealthPage({ data, onOpen, onGo }: { data: Data; onOpen: (id: string) => void; onGo: (p: Page) => void }) {
   const [version, setVersion] = useState<string>()
   const [now, setNow] = useState(Date.now() / 1000)
   useEffect(() => {
@@ -53,6 +55,7 @@ export function HealthPage({ data, onOpen }: { data: Data; onOpen: (id: string) 
         </div>
       </header>
       <div className="content">
+        <Checklist data={data} onGo={onGo} />
         <div className="tiles">
           <Tile label={t('Çevrimiçi')} value={`${online.length}/${data.devices.length}`} tone={online.length === data.devices.length ? 'good' : 'bad'} />
           <Tile label={t('Dikkat gerektiren')} value={String(attention)} tone={attention ? 'warn' : 'good'} />
@@ -113,5 +116,35 @@ function Tile({ label, value, tone }: { label: string; value: string; tone: 'goo
       <span>{label}</span>
       <b>{value}</b>
     </div>
+  )
+}
+
+/** First-run guide: shown until a room and a screen exist, then disappears. */
+function Checklist({ data, onGo }: { data: Data; onGo: (p: Page) => void }) {
+  const [company, setCompany] = useState<boolean | null>(null)
+  useEffect(() => {
+    api('/api/settings').then((s) => setCompany(!!s.company)).catch(() => {})
+  }, [])
+  const steps: [boolean, string, string, Page][] = [
+    [data.rooms.length > 0, t('Bir oda ekleyin'), t('Örn. "Boğaz", 12 kişilik.'), 'rooms'],
+    [data.devices.length > 0, t('Bir ekran bağlayın'), t('Tablette uygulamayı ya da adresi açın, ekran kendiliğinden belirir.'), 'devices'],
+    [company === true, t('Şirket adı ve logo'), t('İsteğe bağlı. Ekranlarda ve panelde görünür.'), 'settings'],
+  ]
+  if (steps[0][0] && steps[1][0]) return null
+  return (
+    <>
+      <div className="steps">
+        {steps.map(([done, title, sub, page], i) => (
+          <button key={i} className={`step${done ? ' done' : ''}`} onClick={() => !done && onGo(page)}>
+            <span className="num">{done ? <Check size={14} strokeWidth={3} /> : i + 1}</span>
+            <span className="grow">
+              {title}
+              <small>{sub}</small>
+            </span>
+          </button>
+        ))}
+      </div>
+      {data.rooms.length > 0 && data.devices.length === 0 && <HowTo />}
+    </>
   )
 }

@@ -45,7 +45,7 @@ function sample(look: Look, status: Status, branding?: Branding): PairedState {
   return {
     paired: true,
     device: { id: 'preview', name: t('Örnek') },
-    room: { id: 0, name: t('Örnek oda'), capacity: 8 },
+    room: { id: 0, name: t('Örnek oda'), capacity: 8, floor: null },
     events: [first, { id: 2, title: t('Sprint planlama'), organizer: null, starts_at: m(180), ends_at: m(240) },
       { id: 3, title: t('Tasarım eleştirisi'), organizer: null, starts_at: m(260), ends_at: m(300) }],
     override: null,

@@ -329,7 +329,42 @@ mod win {
   Günlük:        {DATA}\\roomcrow.log",
             args.port
         );
+        if args.open {
+            std::thread::sleep(Duration::from_secs(3));
+            open_browser(args.port);
+        }
         Ok(())
+    }
+
+    fn open_browser(port: u16) {
+        use std::os::windows::process::CommandExt;
+        let url = format!("https://localhost:{port}");
+        let _ = Command::new("powershell")
+            .args(["-NoProfile", "-WindowStyle", "Hidden", "-Command", &format!("Start-Process '{url}'")])
+            .creation_flags(0x0800_0000) // CREATE_NO_WINDOW
+            .status();
+    }
+
+    /// Double-click install: ask for admin rights if needed, install, open the panel.
+    /// The panel on this machine needs no setup code, so the first run is: double-click, set a password.
+    pub fn guided() -> anyhow::Result<()> {
+        let exe = std::env::current_exe()?;
+        let admin = Command::new("net").arg("session").output().is_ok_and(|o| o.status.success());
+        println!("Roomcrow kuruluyor… / Installing Roomcrow…");
+        if admin {
+            let args = <crate::Args as clap::Parser>::parse_from([exe.as_os_str(), "--install".as_ref(), "--open".as_ref()]);
+            return install(&args);
+        }
+        let ps = format!("Start-Process -FilePath '{}' -ArgumentList '--install','--open' -Verb RunAs -Wait", exe.display());
+        let st = Command::new("powershell").args(["-NoProfile", "-Command", &ps]).status()?;
+        anyhow::ensure!(st.success(), "Kurulum için yönetici izni gerekli. / Administrator permission is required.");
+        Ok(())
+    }
+
+    pub fn is_installed() -> bool {
+        ServiceManager::local_computer(None::<&str>, ServiceManagerAccess::CONNECT)
+            .and_then(|m| m.open_service(NAME, ServiceAccess::QUERY_STATUS))
+            .is_ok()
     }
 
     pub fn uninstall() -> anyhow::Result<()> {
@@ -352,4 +387,4 @@ mod win {
 }
 
 #[cfg(windows)]
-pub use win::{dispatch as run_windows, install, uninstall};
+pub use win::{dispatch as run_windows, guided, install, is_installed, uninstall};

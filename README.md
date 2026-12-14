@@ -85,6 +85,12 @@ a Linux machine, a Raspberry Pi 4 or 5, or a small VM. Get the file for it from
 
 ### Windows 10 / 11 / Server 2016 and later
 
+**Easiest:** download `roomcrow-windows-x64.exe` and double-click it. It asks for administrator
+permission once, installs the service and opens the panel in your browser. On the server itself
+no setup code is needed: choose an admin password and you are done.
+
+**From a console** (same result, with options):
+
 1. Download `roomcrow-windows-x64.exe`.
 2. Open **PowerShell as Administrator** in the download folder and run:
    ```powershell
@@ -117,7 +123,8 @@ The installer copies the program to `/usr/local/bin/roomcrow` and writes a harde
 
 1. Open `https://<server>:8787` in a browser. The certificate is self-signed, so the browser
    warns once; continue, or use your own certificate (see [Security](#security)).
-2. Enter the setup code and choose an admin password of at least 8 characters.
+2. Choose an admin password of at least 8 characters. A browser on the server machine itself needs
+   no setup code; from another computer, enter the code from the server console or `setup-code.txt`.
 3. **Settings**: language, company name, logo, city for the weather. Name and logo replace
    Roomcrow's on the screens, the sign-in page and the panel; **About** always shows the version
    and the project.
@@ -125,22 +132,23 @@ The installer copies the program to `/usr/local/bin/roomcrow` and writes a harde
 
 ### Add a screen
 
-1. On the tablet, open `https://<server>:8787/display` and accept the certificate once.
-   The screen shows a 6-digit code and a QR code.
-2. In the panel choose **Add Screen** and type the code, or scan the QR code with
-   your phone. Pick the room. The tablet switches to the room view at once.
+1. **Android tablet:** install `roomcrow-screen.apk` from the [latest release](https://github.com/Badnite-Tech-Games/roomcrow/releases/latest)
+   (see [android/README.md](android/README.md)). It finds the server on the network by itself,
+   pins its certificate and runs full screen. **Any other device:** open `https://<server>:8787/display`.
+2. The screen shows a 6-digit code and appears in the panel under **Screens** at once.
+   Pick a room and press **Add**. No typing. (Scanning the QR code with a phone or typing the code still works.)
 
-For unattended screens:
+For unattended Linux or Raspberry Pi screens (Chromium under the Cage compositor), pin the
+certificate fingerprint from **Settings** so no warning ever appears:
+```sh
+cage -- chromium --kiosk --noerrdialogs --disable-session-crashed-bubble \
+  --ignore-certificate-errors-spki-list=<FINGERPRINT> https://<server>:8787/display
+```
 
-- **Linux or Raspberry Pi kiosk** (Chromium under the Cage compositor). The panel's settings
-  page shows the certificate fingerprint; pin it so no warning ever appears:
-  ```sh
-  cage -- chromium --kiosk --noerrdialogs --disable-session-crashed-bubble \
-    --ignore-certificate-errors-spki-list=<FINGERPRINT> https://<server>:8787/display
-  ```
-- **Android tablets**: any kiosk browser, or Chrome with screen pinning, on
-  `https://<server>:8787/display`. A dedicated kiosk app with Device Owner mode, network
-  discovery and remote reboot is planned for [Phase 2](ROADMAP.md).
+### Schedule, floors, repeats
+
+**Schedule** shows every room on one day. Click an empty gap to book it (title, length, optional
+daily or weekly repeat); click a meeting to edit it. Give rooms a floor or building and they are grouped.
 
 ### Network and ports
 

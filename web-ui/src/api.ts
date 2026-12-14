@@ -26,7 +26,8 @@ export async function api<T = any>(path: string, opts: { method?: string; body?:
 
 export const wsUrl = (p: string) => `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}${p}`
 
-export type Room = { id: number; name: string; capacity: number | null }
+export type Room = { id: number; name: string; capacity: number | null; floor: string | null }
+export type Pending = { id: string; platform: string; code: string; expires: number; created_at: number }
 export type Slot = { m: number; who: string; topic?: string | null }
 export type Ev = {
   id: number
@@ -37,6 +38,7 @@ export type Ev = {
   logo?: number | null
   agenda?: Slot[] | null
 }
+export type SchedEv = Ev & { room_id: number }
 /** Door-screen appearance; mirrors server/src/look.rs. */
 export type Look = {
   free: string

@@ -57,6 +57,8 @@ pub fn router(st: Shared) -> Router {
         .route("/api/devices/{id}", patch(device_update).delete(device_delete))
         .route("/api/devices/{id}/state", get(device_state))
         .route("/api/pair", post(pair))
+        .route("/api/pending", get(pending))
+        .route("/api/schedule", get(schedule))
         .route("/api/command", post(command))
         .route("/api/audit", get(audit::list))
         .route("/api/device/register", post(device_register))
@@ -186,13 +188,20 @@ async fn info(State(st): State<Shared>) -> R<Json<Value>> {
     })))
 }
 
-async fn auth_status(State(st): State<Shared>, h: HeaderMap) -> R<Json<Value>> {
+/// A browser on the server machine itself needs no setup code. Behind a reverse proxy every client
+/// looks local, so the shortcut exists only when this process terminates TLS itself.
+fn on_server(st: &Shared, addr: &SocketAddr) -> bool {
+    st.tls && canonical(addr.ip()).is_loopback()
+}
+
+async fn auth_status(State(st): State<Shared>, ConnectInfo(addr): ConnectInfo<SocketAddr>, h: HeaderMap) -> R<Json<Value>> {
     let setup_needed = st.setup_code.lock().unwrap().is_some();
-    Ok(Json(json!({ "setup_needed": setup_needed, "logged_in": session_valid(&st, &h).await? })))
+    Ok(Json(json!({ "setup_needed": setup_needed, "code_needed": !on_server(&st, &addr), "logged_in": session_valid(&st, &h).await? })))
 }
 
 #[derive(Deserialize)]
 struct SetupReq {
+    #[serde(default)]
     code: String,
     password: String,
 }
@@ -207,7 +216,7 @@ async fn setup(State(st): State<Shared>, ConnectInfo(addr): ConnectInfo<SocketAd
     let code = st.setup_code.lock().unwrap().clone();
     match code {
         None => return Err(ApiError(StatusCode::CONFLICT, "kurulum zaten tamamlandı")),
-        Some(c) if c != r.code.trim().to_uppercase() => {
+        Some(c) if !on_server(&st, &addr) && c != r.code.trim().to_uppercase() => {
             record(&st, "anon", Some(ip), "auth.setup_failed", None, Value::Null).await;
             tokio::time::sleep(Duration::from_millis(800)).await;
             return Err(ApiError(StatusCode::FORBIDDEN, "kurulum kodu yanlış"));
@@ -291,12 +300,19 @@ struct Room {
     id: i64,
     name: String,
     capacity: Option<i64>,
+    floor: Option<String>,
 }
 
 #[derive(Deserialize)]
 struct RoomReq {
     name: String,
     capacity: Option<i64>,
+    #[serde(default)]
+    floor: Option<String>,
+}
+
+fn clean_floor(f: &Option<String>) -> Option<String> {
+    f.as_deref().map(|s| s.trim().chars().take(40).collect::<String>()).filter(|s| !s.is_empty())
 }
 
 fn clean_name(s: &str) -> R<String> {
@@ -308,15 +324,16 @@ fn clean_name(s: &str) -> R<String> {
 }
 
 async fn rooms(_: Admin, State(st): State<Shared>) -> R<Json<Vec<Room>>> {
-    let rows = sqlx::query_as("SELECT id, name, capacity FROM rooms ORDER BY name COLLATE NOCASE").fetch_all(&st.db).await?;
+    let rows = sqlx::query_as("SELECT id, name, capacity, floor FROM rooms ORDER BY floor COLLATE NOCASE, name COLLATE NOCASE").fetch_all(&st.db).await?;
     Ok(Json(rows))
 }
 
 async fn room_create(a: Admin, State(st): State<Shared>, Json(r): Json<RoomReq>) -> R<Json<Value>> {
     let name = clean_name(&r.name)?;
-    let id: i64 = sqlx::query_scalar("INSERT INTO rooms (name, capacity, created_at) VALUES (?, ?, ?) RETURNING id")
+    let id: i64 = sqlx::query_scalar("INSERT INTO rooms (name, capacity, floor, created_at) VALUES (?, ?, ?, ?) RETURNING id")
         .bind(&name)
         .bind(r.capacity.filter(|c| *c > 0))
+        .bind(clean_floor(&r.floor))
         .bind(now())
         .fetch_one(&st.db)
         .await?;
@@ -326,9 +343,10 @@ async fn room_create(a: Admin, State(st): State<Shared>, Json(r): Json<RoomReq>)
 }
 
 async fn room_update(a: Admin, State(st): State<Shared>, Path(id): Path<i64>, Json(r): Json<RoomReq>) -> R<Json<Value>> {
-    let n = sqlx::query("UPDATE rooms SET name = ?, capacity = ? WHERE id = ?")
+    let n = sqlx::query("UPDATE rooms SET name = ?, capacity = ?, floor = ? WHERE id = ?")
         .bind(clean_name(&r.name)?)
         .bind(r.capacity.filter(|c| *c > 0))
+        .bind(clean_floor(&r.floor))
         .bind(id)
         .execute(&st.db)
         .await?
@@ -644,6 +662,54 @@ async fn pair(a: Admin, State(st): State<Shared>, Json(r): Json<PairReq>) -> R<J
     Ok(Json(json!({ "id": id })))
 }
 
+/// Screens showing a pairing code right now, so the panel can offer them with one click.
+#[derive(Serialize, sqlx::FromRow)]
+struct Pending {
+    id: String,
+    platform: String,
+    code: String,
+    expires: i64,
+    created_at: i64,
+}
+
+async fn pending(_: Admin, State(st): State<Shared>) -> R<Json<Vec<Pending>>> {
+    let rows = sqlx::query_as(
+        "SELECT id, platform, pairing_code AS code, pairing_expires AS expires, created_at FROM devices
+         WHERE paired = 0 AND pairing_code IS NOT NULL AND pairing_expires > ? ORDER BY created_at DESC LIMIT 50",
+    )
+    .bind(now())
+    .fetch_all(&st.db)
+    .await?;
+    Ok(Json(rows))
+}
+
+#[derive(Deserialize)]
+struct ScheduleQ {
+    from: i64,
+    to: i64,
+}
+
+#[derive(Serialize, sqlx::FromRow)]
+struct ScheduleEvent {
+    room_id: i64,
+    #[sqlx(flatten)]
+    #[serde(flatten)]
+    ev: Event,
+}
+
+/// Every room's meetings in a window (at most 8 days), for the day and week views.
+async fn schedule(_: Admin, State(st): State<Shared>, axum::extract::Query(q): axum::extract::Query<ScheduleQ>) -> R<Json<Vec<ScheduleEvent>>> {
+    if q.to <= q.from || q.to - q.from > 8 * 86400 {
+        return Err(bad("bitiş başlangıçtan sonra ve en fazla 24 saat içinde olmalı"));
+    }
+    let rows = sqlx::query_as(&format!("SELECT room_id, {EVENT_COLS} FROM events WHERE starts_at < ?2 AND ends_at > ?1 ORDER BY starts_at LIMIT 2000"))
+        .bind(q.from)
+        .bind(q.to)
+        .fetch_all(&st.db)
+        .await?;
+    Ok(Json(rows))
+}
+
 #[derive(Deserialize)]
 struct CommandReq {
     /// None = every paired device
@@ -737,6 +803,7 @@ async fn device_register(State(st): State<Shared>, ConnectInfo(addr): ConnectInf
     .execute(&st.db)
     .await?;
     record(&st, "anon", Some(ip), "device.register", Some(&id), json!({ "platform": platform })).await;
+    st.hub.changed(); // panels list waiting screens
     Ok(Json(json!({ "device_id": id, "token": token })))
 }
 

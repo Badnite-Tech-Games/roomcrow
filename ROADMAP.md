@@ -102,3 +102,18 @@ check-in with auto-release; "catering / tech support" call buttons; lobby wayfin
 GitHub Releases check, minisign verification, self-replace and restart, release-notes sheet,
 LAN OTA for APK and web bundle, `.github/workflows/release.yml` (Windows .exe, Linux x86_64 +
 aarch64, Android .apk), v1.0.0.
+
+## 0.2.0 (built)
+
+- **One-click screens:** waiting screens show up in the panel; pick a room and press Add.
+- **Double-click Windows install**, no setup code for a browser on the server machine (only when the
+  server terminates TLS itself, never behind a proxy).
+- **Schedule view:** all rooms on one day, click-to-book, daily/weekly repeats, floors.
+- **Android app** (`android/`): discovery, certificate pinning, full screen, PIN-guarded exit.
+
+## Next (from what room-booking users complain about most)
+
+- **Calendar import by ICS URL** (Outlook, Google, any): fixes slow or missing syncs without a cloud service.
+- **No-show release:** free the room if nobody checks in; extend a running meeting from the door.
+- **Private meetings:** show "Busy" instead of the title.
+- **Usage report:** utilisation per room, CSV export.

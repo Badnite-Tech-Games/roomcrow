@@ -65,8 +65,10 @@ function RoomDetail({ roomId, data }: { roomId: number; data: Data }) {
   const room = data.rooms.find((r) => r.id === roomId)!
   const [name, setName] = useState(room.name)
   const [cap, setCap] = useState(room.capacity?.toString() ?? '')
+  const [floor, setFloor] = useState(room.floor ?? '')
   useEffect(() => setName(room.name), [room.name])
   useEffect(() => setCap(room.capacity?.toString() ?? ''), [room.capacity])
+  useEffect(() => setFloor(room.floor ?? ''), [room.floor])
   const [events, setEvents] = useState<Ev[]>([])
   const [form, setForm] = useState({ title: '', date: today(), start: '', end: '' })
   const [confirmDelete, setConfirmDelete] = useState(false)
@@ -77,7 +79,7 @@ function RoomDetail({ roomId, data }: { roomId: number; data: Data }) {
   }, [roomId, data.tick])
 
   const saveRoom = () =>
-    api(`/api/rooms/${roomId}`, { method: 'PATCH', body: { name, capacity: cap ? Number(cap) : null } })
+    api(`/api/rooms/${roomId}`, { method: 'PATCH', body: { name, capacity: cap ? Number(cap) : null, floor: floor.trim() || null } })
       .then(data.reload)
       .catch((e) => data.toast(e.message))
 
@@ -123,6 +125,10 @@ function RoomDetail({ roomId, data }: { roomId: number; data: Data }) {
             onChange={(e) => setCap(e.target.value.replace(/\D/g, ''))}
             onBlur={() => cap !== (room.capacity?.toString() ?? '') && saveRoom()}
           />
+        </label>
+        <label className="row">
+          <span>{t('Kat / bina')}</span>
+          <input className="inline-input" placeholder={t('İsteğe bağlı')} value={floor} onChange={(e) => setFloor(e.target.value)} onBlur={() => floor.trim() !== (room.floor ?? '') && saveRoom()} />
         </label>
       </div>
 

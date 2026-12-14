@@ -87,6 +87,11 @@ Raspberry Pi 4/5 ya da küçük bir sanal makine. Uygun dosyayı
 
 ### Windows 10 / 11 / Server 2016 ve sonrası
 
+**En kolayı:** `roomcrow-windows-x64.exe` dosyasını indirip çift tıklayın. Bir kez yönetici izni ister,
+hizmeti kurar ve paneli tarayıcıda açar. Sunucunun kendisinde kurulum kodu gerekmez: yönetici şifresini seçin, bitti.
+
+**Konsoldan** (aynı sonuç, seçeneklerle):
+
 1. `roomcrow-windows-x64.exe` dosyasını indirin.
 2. İndirme klasöründe **Yönetici olarak PowerShell** açıp çalıştırın:
    ```powershell
@@ -129,22 +134,19 @@ ağdan TCP 8787 ve UDP 5353'e izin verin.
 
 ### Ekran ekleme
 
-1. Tablette `https://<sunucu>:8787/display` adresini açın, sertifikayı bir kez kabul edin.
-   Ekranda 6 haneli bir kod ve QR kod görünür.
-2. Panelde **Ekran Ekle**'ye basıp kodu yazın ya da QR kodu telefonla okutun. Odayı seçin.
-   Tablet hemen oda görünümüne geçer.
+1. **Android tablet:** [son sürümden](https://github.com/Badnite-Tech-Games/roomcrow/releases/latest) `roomcrow-screen.apk` dosyasını kurun
+   ([android/README.md](android/README.md)). Sunucuyu ağda kendisi bulur, sertifikasını sabitler ve tam ekran çalışır.
+   **Diğer cihazlar:** `https://<sunucu>:8787/display` adresini açın.
+2. Ekran 6 haneli kodu gösterir ve panelde **Ekranlar** altında hemen belirir. Odayı seçip **Ekle**'ye basın.
+   Yazmak gerekmez. (QR kodu telefonla okumak ya da kodu yazmak hâlâ çalışır.)
 
-Gözetimsiz ekranlar için:
+Başında kimse olmayan Linux ya da Raspberry Pi ekranlarında sertifika parmak izini **Ayarlar**'dan alıp sabitleyin.
 
-- **Linux ya da Raspberry Pi kiosk** (Cage içinde Chromium). Panelin Ayarlar sayfasındaki
-  sertifika parmak izini verin, hiç uyarı çıkmaz:
-  ```sh
-  cage -- chromium --kiosk --noerrdialogs --disable-session-crashed-bubble \
-    --ignore-certificate-errors-spki-list=<PARMAK_İZİ> https://<sunucu>:8787/display
-  ```
-- **Android tabletler**: herhangi bir kiosk tarayıcısı ya da ekran sabitleme açık Chrome ile
-  `https://<sunucu>:8787/display`. Device Owner modu, ağda otomatik bulma ve uzaktan yeniden
-  başlatma içeren kiosk uygulaması [2. aşamada](ROADMAP.md).
+### Program, katlar, tekrarlar
+
+**Program** sayfası tüm odaları tek günde gösterir. Boş bir aralığa tıklayıp rezervasyon yapın
+(başlık, süre, isteğe bağlı günlük ya da haftalık tekrar); toplantıya tıklayıp düzenleyin.
+Odalara kat ya da bina verirseniz gruplanır.
 
 ### Ağ ve portlar
 

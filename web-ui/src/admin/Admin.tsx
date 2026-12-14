@@ -1,14 +1,15 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Activity, ArrowRight, DoorOpen, Lock, LogOut, MonitorSmartphone, ScrollText, Settings2 } from 'lucide-react'
-import { api, ApiError, wsUrl, type DeviceRow, type Look, type Room } from '../api'
+import { Activity, ArrowRight, CalendarDays, DoorOpen, Lock, LogOut, MonitorSmartphone, ScrollText, Settings2 } from 'lucide-react'
+import { api, ApiError, wsUrl, type DeviceRow, type Look, type Pending, type Room } from '../api'
 import { AppearanceEditor } from './Appearance'
 import { getLang, setLang, t, type Lang } from '../i18n'
 import { DevicesPage } from './Devices'
 import { HealthPage, issues } from './Health'
 import { LogsPage } from './Logs'
 import { RoomsPage } from './Rooms'
+import { SchedulePage } from './Schedule'
 
-type Auth = { setup_needed: boolean; logged_in: boolean }
+type Auth = { setup_needed: boolean; code_needed?: boolean; logged_in: boolean }
 type Info = { version: string; tls: boolean; pin: string | null; company: string | null; logo: number | null }
 
 // The company's own name and logo replace Roomcrow's in the panel; "About" always names the maker.
@@ -50,11 +51,11 @@ export default function Admin() {
       </div>
     )
   if (!auth) return null
-  if (!auth.logged_in) return <AuthScreen setup={auth.setup_needed} onDone={check} info={info} />
+  if (!auth.logged_in) return <AuthScreen setup={auth.setup_needed} codeNeeded={auth.code_needed !== false} onDone={check} info={info} />
   return <Shell onLogout={() => api('/api/auth/logout', { body: {} }).then(check)} onAuthLost={check} info={info} onBrand={loadInfo} />
 }
 
-function AuthScreen({ setup, onDone, info }: { setup: boolean; onDone: () => void; info: Info | null }) {
+function AuthScreen({ setup, codeNeeded, onDone, info }: { setup: boolean; codeNeeded: boolean; onDone: () => void; info: Info | null }) {
   const [code, setCode] = useState('')
   const [pw, setPw] = useState('')
   const [pw2, setPw2] = useState('')
@@ -68,7 +69,7 @@ function AuthScreen({ setup, onDone, info }: { setup: boolean; onDone: () => voi
     setBusy(true)
     setErr('')
     try {
-      await api(setup ? '/api/auth/setup' : '/api/auth/login', { body: setup ? { code, password: pw } : { password: pw } })
+      await api(setup ? '/api/auth/setup' : '/api/auth/login', { body: setup ? { code: codeNeeded ? code : '', password: pw } : { password: pw } })
       onDone()
     } catch (e) {
       setErr(e instanceof ApiError ? e.message : t('Sunucuya ulaşılamadı'))
@@ -86,9 +87,9 @@ function AuthScreen({ setup, onDone, info }: { setup: boolean; onDone: () => voi
         <Brand info={info} className="auth-icon" />
         <h1>{setup ? t('Hoş geldiniz') : brandName(info)}</h1>
         <p className="muted">
-          {setup ? t('Sunucu konsolundaki kurulum kodunu girin ve bir yönetici şifresi belirleyin.') : t('Devam etmek için yönetici şifresini girin.')}
+          {setup ? (codeNeeded ? t('Sunucu konsolundaki kurulum kodunu girin ve bir yönetici şifresi belirleyin.') : t('Yönetici şifresi belirleyin. Başka bir şey gerekmez.')) : t('Devam etmek için yönetici şifresini girin.')}
         </p>
-        {setup && (
+        {setup && codeNeeded && (
           <input className="field mono" placeholder={t('Kurulum kodu')} value={code} onChange={(e) => setCode(e.target.value)} autoFocus maxLength={8} />
         )}
         <div className="field-wrap">
@@ -98,7 +99,7 @@ function AuthScreen({ setup, onDone, info }: { setup: boolean; onDone: () => voi
             placeholder={setup ? t('Yeni şifre (en az 8 karakter)') : t('Şifre')}
             value={pw}
             onChange={(e) => setPw(e.target.value)}
-            autoFocus={!setup}
+            autoFocus={!setup || !codeNeeded}
             autoComplete={setup ? 'new-password' : 'current-password'}
           />
           {!setup && (
@@ -110,7 +111,7 @@ function AuthScreen({ setup, onDone, info }: { setup: boolean; onDone: () => voi
         {setup && (
           <>
             <input className="field" type="password" placeholder={t('Şifre tekrar')} value={pw2} onChange={(e) => setPw2(e.target.value)} autoComplete="new-password" />
-            <button className="btn primary wide" disabled={busy || !code || pw.length < 8}>
+            <button className="btn primary wide" disabled={busy || (codeNeeded && !code) || pw.length < 8}>
               {t('Devam')}
             </button>
           </>
@@ -123,11 +124,12 @@ function AuthScreen({ setup, onDone, info }: { setup: boolean; onDone: () => voi
   )
 }
 
-type Page = 'health' | 'devices' | 'rooms' | 'logs' | 'settings'
+export type Page = 'health' | 'schedule' | 'devices' | 'rooms' | 'logs' | 'settings'
 
 export type Data = {
   rooms: Room[]
   devices: DeviceRow[]
+  pending: Pending[]
   tick: number
   reload: () => void
   toast: (msg: string) => void
@@ -138,6 +140,7 @@ function Shell({ onLogout, onAuthLost, info, onBrand }: { onLogout: () => void; 
   const [focus, setFocus] = useState<string | null>(null)
   const [rooms, setRooms] = useState<Room[]>([])
   const [devices, setDevices] = useState<DeviceRow[]>([])
+  const [pending, setPending] = useState<Pending[]>([])
   const [tick, setTick] = useState(0)
   const [toastMsg, setToastMsg] = useState<string | null>(null)
   const [live, setLive] = useState(false)
@@ -149,6 +152,7 @@ function Shell({ onLogout, onAuthLost, info, onBrand }: { onLogout: () => void; 
     const lost = (e: unknown) => e instanceof ApiError && e.status === 401 && onAuthLost()
     api<Room[]>('/api/rooms').then(setRooms).catch(lost)
     api<DeviceRow[]>('/api/devices').then(setDevices).catch(lost)
+    api<Pending[]>('/api/pending').then(setPending).catch(lost)
     setTick((t) => t + 1)
   }, [onAuthLost])
 
@@ -190,12 +194,13 @@ function Shell({ onLogout, onAuthLost, info, onBrand }: { onLogout: () => void; 
     }
   }, [reload, pairCode])
 
-  const data: Data = { rooms, devices, tick, reload, toast }
+  const data: Data = { rooms, devices, pending, tick, reload, toast }
   const online = devices.filter((d) => d.online).length
   const attention = devices.filter((d) => issues(d).length > 0).length
   const nav: [Page, string, React.ReactNode, string?][] = [
     ['health', t('Durum'), <Activity size={16} />, attention ? String(attention) : undefined],
-    ['devices', t('Ekranlar'), <MonitorSmartphone size={16} />, `${online}/${devices.length}`],
+    ['schedule', t('Program'), <CalendarDays size={16} />],
+    ['devices', t('Ekranlar'), <MonitorSmartphone size={16} />, pending.length ? `${online}/${devices.length} +${pending.length}` : `${online}/${devices.length}`],
     ['rooms', t('Odalar'), <DoorOpen size={16} />, String(rooms.length)],
     ['logs', t('Kayıtlar'), <ScrollText size={16} />],
     ['settings', t('Ayarlar'), <Settings2 size={16} />],
@@ -227,8 +232,10 @@ function Shell({ onLogout, onAuthLost, info, onBrand }: { onLogout: () => void; 
             setFocus(id)
             setPage('devices')
           }}
+          onGo={setPage}
         />
       )}
+      {page === 'schedule' && <SchedulePage data={data} />}
       {page === 'devices' && <DevicesPage key={focus ?? ''} data={data} initialPairCode={pairCode} initialSelected={focus} />}
       {page === 'logs' && <LogsPage data={data} />}
       {page === 'rooms' && <RoomsPage data={data} />}

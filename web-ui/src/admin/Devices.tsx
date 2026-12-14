@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
-import { Megaphone, Moon, Plus, Power, RotateCw, Sun, SunMedium, Trash2, Volume2, X } from 'lucide-react'
-import { api, ApiError, fmtTime, type DeviceRow, type DisplayState } from '../api'
+import { Check, Megaphone, Moon, Plus, Power, RotateCw, Sun, SunMedium, Trash2, Volume2, X } from 'lucide-react'
+import { api, ApiError, fmtTime, type DeviceRow, type DisplayState, type Pending } from '../api'
 import { RoomScreen } from '../display/RoomScreen'
 import { t } from '../i18n'
 import type { Data } from './Admin'
@@ -31,6 +31,14 @@ export function DevicesPage({ data, initialPairCode, initialSelected }: { data: 
           </div>
         </header>
 
+        {data.pending.length > 0 && (
+          <div className="waiting">
+            {data.pending.map((p) => (
+              <WaitingCard key={p.id} p={p} data={data} />
+            ))}
+          </div>
+        )}
+
         {data.devices.length === 0 ? (
           <div className="empty">
             <div className="empty-art">
@@ -38,12 +46,10 @@ export function DevicesPage({ data, initialPairCode, initialSelected }: { data: 
             </div>
             <h2>{t('Henüz ekran yok')}</h2>
             <p className="muted">
-              {t("Bir tableti ya da Raspberry Pi'yi şu adrese yönlendirin:")} <span className="mono">{location.origin}/display</span>.{' '}
-              {t('Ekranda çıkan 6 haneli kodu buraya girin.')}
+              {t("Tablette Roomcrow Screen uygulamasını açın ya da tarayıcıda şu adresi açın:")} <span className="mono">{location.origin}/display</span>.{' '}
+              {t('Ekran burada kendiliğinden belirir; tek tıkla odaya atayın.')}
             </p>
-            <button className="btn primary" onClick={() => setPairing('')}>
-              {t('Ekran Ekle')}
-            </button>
+            <HowTo />
           </div>
         ) : (
           <div className="device-grid">
@@ -73,6 +79,68 @@ export function DevicesPage({ data, initialPairCode, initialSelected }: { data: 
 }
 
 /** Live preview: renders the same component the door shows, from the same server state. */
+const REPO = 'https://github.com/Badnite-Tech-Games/roomcrow/releases/latest'
+
+/** The three ways to get a screen running, with the exact address to use. */
+export function HowTo() {
+  return (
+    <div className="howto">
+      <div>
+        <b>{t('Android tablet')}</b>
+        {t('Roomcrow Screen uygulamasını kurun; sunucuyu kendisi bulur.')}{' '}
+        <a href={`${REPO}/download/roomcrow-screen.apk`} target="_blank" rel="noopener noreferrer">
+          APK
+        </a>
+      </div>
+      <div>
+        <b>{t('Herhangi bir tarayıcı')}</b>
+        <code>{location.origin}/display</code>
+      </div>
+      <div>
+        <b>{t('Linux / Raspberry Pi')}</b>
+        {t('Ayarlar sayfasındaki kiosk komutunu kullanın.')}
+      </div>
+    </div>
+  )
+}
+
+/** A screen that is showing its pairing code right now: choose a room, one click. */
+function WaitingCard({ p, data }: { p: Pending; data: Data }) {
+  const [room, setRoom] = useState(() => String(data.rooms.find((r) => !data.devices.some((d) => d.room_id === r.id))?.id ?? ''))
+  const [busy, setBusy] = useState(false)
+  const add = async () => {
+    setBusy(true)
+    try {
+      await api('/api/pair', { body: { code: p.code, room_id: room ? Number(room) : null } })
+      data.toast(t('Ekran eşleştirildi'))
+      data.reload()
+    } catch (e) {
+      data.toast(e instanceof Error ? e.message : t('Eşleştirilemedi'))
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <div className="waiting-card">
+      <div className="grow">
+        <div className="code">{p.code.slice(0, 3)} {p.code.slice(3)}</div>
+        <div className="muted">{t('Yeni ekran bekliyor')} · {p.platform}</div>
+      </div>
+      <select className="popup" value={room} onChange={(e) => setRoom(e.target.value)} aria-label={t('Oda')}>
+        <option value="">{t('Sonra seç')}</option>
+        {data.rooms.map((r) => (
+          <option key={r.id} value={r.id}>
+            {r.name}
+          </option>
+        ))}
+      </select>
+      <button className="btn primary" disabled={busy} onClick={add}>
+        <Check size={15} strokeWidth={2.5} /> {t('Ekle')}
+      </button>
+    </div>
+  )
+}
+
 function Mirror({ id, tick, dim }: { id: string; tick: number; dim?: boolean }) {
   const [s, setS] = useState<DisplayState | null>(null)
   const [now, setNow] = useState(Date.now())
@@ -312,6 +380,7 @@ function PairSheet({ data, initial, onClose }: { data: Data; initial: string; on
       <form onSubmit={submit}>
         <h2 className="sheet-title">{t('Ekran Ekle')}</h2>
         <p className="muted center">{t('Ekranda görünen 6 haneli kodu girin.')}</p>
+        {data.pending.length === 0 && <HowTo />}
         <div className={`otp${err ? ' shake' : ''}`}>
           {digits.map((d, i) => (
             <input

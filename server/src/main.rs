@@ -56,6 +56,9 @@ pub struct Args {
     /// Stop and remove the service (data is kept)
     #[arg(long)]
     pub uninstall: bool,
+    /// After --install, open the panel in the browser (Windows)
+    #[arg(long, hide = true)]
+    pub open: bool,
     /// Internal: started by the Windows service manager
     #[arg(long, hide = true)]
     pub service: bool,
@@ -84,6 +87,16 @@ fn main() -> anyhow::Result<()> {
     #[cfg(unix)]
     unsafe {
         libc::umask(0o077);
+    }
+    // Double-clicked on Windows (no arguments): install and open the panel.
+    #[cfg(windows)]
+    if std::env::args_os().len() == 1 && !service::is_installed() {
+        let r = service::guided();
+        if let Err(e) = &r {
+            eprintln!("{e:#}");
+            let _ = std::io::stdin().read_line(&mut String::new());
+        }
+        return r;
     }
     let args = Args::parse();
     if args.install {
