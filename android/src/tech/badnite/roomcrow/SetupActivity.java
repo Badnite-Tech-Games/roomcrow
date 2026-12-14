@@ -185,9 +185,12 @@ public class SetupActivity extends Activity {
         if (a == null) return;
         final String host = a.getHostAddress().split("%")[0];
         final int port = i.getPort();
-        final String path = txt(i.getAttributes(), "path");
-        final boolean tls = !"0".equals(txt(i.getAttributes(), "tls"));
-        final String pin = txt(i.getAttributes(), "pin");
+        // Announcements are unauthenticated: accept only a plain path, always use TLS, and take no
+        // pin from them. The user confirms the certificate fingerprint on first connect.
+        String advertised = txt(i.getAttributes(), "path");
+        final String path = advertised.matches("/[A-Za-z0-9/_.-]*") && !advertised.contains("..") ? advertised : "/display";
+        final boolean tls = true;
+        final String pin = "";
         runOnUiThread(new Runnable() {
             @Override
             public void run() {

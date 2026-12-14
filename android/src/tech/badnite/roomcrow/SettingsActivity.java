@@ -21,6 +21,45 @@ public class SettingsActivity extends Activity {
     @Override
     protected void onCreate(Bundle b) {
         super.onCreate(b);
+        setContentView(new View(this));
+        gate();
+    }
+
+    /** Settings (server, PIN, exit) are behind the PIN; the first visit makes the user choose one. */
+    private void gate() {
+        final String cur = Cfg.pinCode(this);
+        final EditText e = new EditText(this);
+        e.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_VARIATION_PASSWORD);
+        final AlertDialog.Builder bd = new AlertDialog.Builder(this).setView(e).setCancelable(false)
+                .setNegativeButton("Cancel", new DialogInterface.OnClickListener() {
+                    @Override public void onClick(DialogInterface d, int w) { finish(); }
+                });
+        if (cur.isEmpty()) {
+            bd.setTitle("Choose a PIN (4-12 digits)").setPositiveButton("Save", new DialogInterface.OnClickListener() {
+                @Override public void onClick(DialogInterface d, int w) {
+                    String s = e.getText().toString();
+                    if (!s.matches("\\d{4,12}")) {
+                        Toast.makeText(SettingsActivity.this, "PIN must be 4-12 digits", Toast.LENGTH_SHORT).show();
+                        gate();
+                        return;
+                    }
+                    Cfg.p(SettingsActivity.this).edit().putString("pincode", s).apply();
+                    build();
+                }
+            });
+        } else {
+            bd.setTitle("Enter PIN").setPositiveButton("OK", new DialogInterface.OnClickListener() {
+                @Override public void onClick(DialogInterface d, int w) {
+                    if (e.getText().toString().equals(cur)) { build(); return; }
+                    Toast.makeText(SettingsActivity.this, "Wrong PIN", Toast.LENGTH_SHORT).show();
+                    finish();
+                }
+            });
+        }
+        bd.show();
+    }
+
+    private void build() {
         ScrollView sv = new ScrollView(this);
         sv.setBackgroundColor(Ui.BG);
         LinearLayout root = new LinearLayout(this);

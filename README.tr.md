@@ -88,7 +88,7 @@ Raspberry Pi 4/5 ya da küçük bir sanal makine. Uygun dosyayı
 ### Windows 10 / 11 / Server 2016 ve sonrası
 
 **En kolayı:** `roomcrow-windows-x64.exe` dosyasını indirip çift tıklayın. Bir kez yönetici izni ister,
-hizmeti kurar ve paneli tarayıcıda açar. Sunucunun kendisinde kurulum kodu gerekmez: yönetici şifresini seçin, bitti.
+hizmeti kurar ve paneli tarayıcıda açar. Tarayıcı kurulum koduyla birlikte açılır: yönetici şifresini seçin, bitti.
 
 **Konsoldan** (aynı sonuç, seçeneklerle):
 

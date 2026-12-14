@@ -188,20 +188,13 @@ async fn info(State(st): State<Shared>) -> R<Json<Value>> {
     })))
 }
 
-/// A browser on the server machine itself needs no setup code. Behind a reverse proxy every client
-/// looks local, so the shortcut exists only when this process terminates TLS itself.
-fn on_server(st: &Shared, addr: &SocketAddr) -> bool {
-    st.tls && canonical(addr.ip()).is_loopback()
-}
-
-async fn auth_status(State(st): State<Shared>, ConnectInfo(addr): ConnectInfo<SocketAddr>, h: HeaderMap) -> R<Json<Value>> {
+async fn auth_status(State(st): State<Shared>, h: HeaderMap) -> R<Json<Value>> {
     let setup_needed = st.setup_code.lock().unwrap().is_some();
-    Ok(Json(json!({ "setup_needed": setup_needed, "code_needed": !on_server(&st, &addr), "logged_in": session_valid(&st, &h).await? })))
+    Ok(Json(json!({ "setup_needed": setup_needed, "logged_in": session_valid(&st, &h).await? })))
 }
 
 #[derive(Deserialize)]
 struct SetupReq {
-    #[serde(default)]
     code: String,
     password: String,
 }
@@ -216,7 +209,7 @@ async fn setup(State(st): State<Shared>, ConnectInfo(addr): ConnectInfo<SocketAd
     let code = st.setup_code.lock().unwrap().clone();
     match code {
         None => return Err(ApiError(StatusCode::CONFLICT, "kurulum zaten tamamlandı")),
-        Some(c) if !on_server(&st, &addr) && c != r.code.trim().to_uppercase() => {
+        Some(c) if c != r.code.trim().to_uppercase() => {
             record(&st, "anon", Some(ip), "auth.setup_failed", None, Value::Null).await;
             tokio::time::sleep(Duration::from_millis(800)).await;
             return Err(ApiError(StatusCode::FORBIDDEN, "kurulum kodu yanlış"));

@@ -86,8 +86,8 @@ a Linux machine, a Raspberry Pi 4 or 5, or a small VM. Get the file for it from
 ### Windows 10 / 11 / Server 2016 and later
 
 **Easiest:** download `roomcrow-windows-x64.exe` and double-click it. It asks for administrator
-permission once, installs the service and opens the panel in your browser. On the server itself
-no setup code is needed: choose an admin password and you are done.
+permission once, installs the service and opens the panel in your browser. The browser opens with the setup
+code already filled in: choose an admin password and you are done.
 
 **From a console** (same result, with options):
 

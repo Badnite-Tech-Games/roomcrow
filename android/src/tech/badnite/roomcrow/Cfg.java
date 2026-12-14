@@ -39,7 +39,7 @@ final class Cfg {
     }
 
     static String pinCode(Context c) {
-        return p(c).getString("pincode", "0000");
+        return p(c).getString("pincode", "");
     }
 
     static void save(Context c, String host, int port, boolean tls, String pin, String path) {

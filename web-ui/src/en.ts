@@ -34,7 +34,6 @@ export const EN: Record<string, string> = {
   "Tablette uygulamayı ya da adresi açın, ekran kendiliğinden belirir.": "Open the app or the address on a tablet; the screen shows up by itself.",
   "Şirket adı ve logo": "Company name and logo",
   "İsteğe bağlı. Ekranlarda ve panelde görünür.": "Optional. Shown on the screens and in the panel.",
-  "Yönetici şifresi belirleyin. Başka bir şey gerekmez.": "Choose an admin password. Nothing else is needed.",
   "{d} g {h} sa": "{d} d {h} h",
   "{h} sa {m} dk": "{h} h {m} min",
   "{m} dk": "{m} min",

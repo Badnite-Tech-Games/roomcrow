@@ -331,14 +331,27 @@ mod win {
         );
         if args.open {
             std::thread::sleep(Duration::from_secs(3));
-            open_browser(args.port);
+            open_browser(args.port, &args.data_dir);
         }
         Ok(())
     }
 
-    fn open_browser(port: u16) {
+    fn open_browser(port: u16, data: &Path) {
         use std::os::windows::process::CommandExt;
-        let url = format!("https://localhost:{port}");
+        // The setup code travels in the URL fragment: it stays in the browser and is never sent to
+        // any server. Only the installing administrator can read the code file.
+        let mut code = None;
+        for _ in 0..10 {
+            code = std::fs::read_to_string(data.join("setup-code.txt")).ok().map(|c| c.trim().to_string()).filter(|c| !c.is_empty());
+            if code.is_some() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(500));
+        }
+        let url = match code {
+            Some(c) => format!("https://localhost:{port}/#setup={c}"),
+            None => format!("https://localhost:{port}"),
+        };
         let _ = Command::new("powershell")
             .args(["-NoProfile", "-WindowStyle", "Hidden", "-Command", &format!("Start-Process '{url}'")])
             .creation_flags(0x0800_0000) // CREATE_NO_WINDOW
@@ -346,7 +359,7 @@ mod win {
     }
 
     /// Double-click install: ask for admin rights if needed, install, open the panel.
-    /// The panel on this machine needs no setup code, so the first run is: double-click, set a password.
+    /// The browser opens with the setup code already filled in, so the first run is: double-click, set a password.
     pub fn guided() -> anyhow::Result<()> {
         let exe = std::env::current_exe()?;
         let admin = Command::new("net").arg("session").output().is_ok_and(|o| o.status.success());

@@ -9,7 +9,7 @@ import { LogsPage } from './Logs'
 import { RoomsPage } from './Rooms'
 import { SchedulePage } from './Schedule'
 
-type Auth = { setup_needed: boolean; code_needed?: boolean; logged_in: boolean }
+type Auth = { setup_needed: boolean; logged_in: boolean }
 type Info = { version: string; tls: boolean; pin: string | null; company: string | null; logo: number | null }
 
 // The company's own name and logo replace Roomcrow's in the panel; "About" always names the maker.
@@ -51,12 +51,15 @@ export default function Admin() {
       </div>
     )
   if (!auth) return null
-  if (!auth.logged_in) return <AuthScreen setup={auth.setup_needed} codeNeeded={auth.code_needed !== false} onDone={check} info={info} />
+  if (!auth.logged_in) return <AuthScreen setup={auth.setup_needed} onDone={check} info={info} />
   return <Shell onLogout={() => api('/api/auth/logout', { body: {} }).then(check)} onAuthLost={check} info={info} onBrand={loadInfo} />
 }
 
-function AuthScreen({ setup, codeNeeded, onDone, info }: { setup: boolean; codeNeeded: boolean; onDone: () => void; info: Info | null }) {
-  const [code, setCode] = useState('')
+function AuthScreen({ setup, onDone, info }: { setup: boolean; onDone: () => void; info: Info | null }) {
+  // The Windows installer opens the panel as /#setup=CODE; the fragment never leaves the browser.
+  const [prefilled] = useState(() => (/^#setup=([A-Za-z0-9]{8})$/.exec(location.hash) ?? [])[1] ?? '')
+  const [code, setCode] = useState(prefilled)
+  const codeNeeded = !prefilled
   const [pw, setPw] = useState('')
   const [pw2, setPw2] = useState('')
   const [err, setErr] = useState('')
@@ -69,7 +72,8 @@ function AuthScreen({ setup, codeNeeded, onDone, info }: { setup: boolean; codeN
     setBusy(true)
     setErr('')
     try {
-      await api(setup ? '/api/auth/setup' : '/api/auth/login', { body: setup ? { code: codeNeeded ? code : '', password: pw } : { password: pw } })
+      await api(setup ? '/api/auth/setup' : '/api/auth/login', { body: setup ? { code, password: pw } : { password: pw } })
+      if (prefilled) history.replaceState(null, '', location.pathname)
       onDone()
     } catch (e) {
       setErr(e instanceof ApiError ? e.message : t('Sunucuya ulaşılamadı'))
@@ -111,7 +115,7 @@ function AuthScreen({ setup, codeNeeded, onDone, info }: { setup: boolean; codeN
         {setup && (
           <>
             <input className="field" type="password" placeholder={t('Şifre tekrar')} value={pw2} onChange={(e) => setPw2(e.target.value)} autoComplete="new-password" />
-            <button className="btn primary wide" disabled={busy || (codeNeeded && !code) || pw.length < 8}>
+            <button className="btn primary wide" disabled={busy || !code || pw.length < 8}>
               {t('Devam')}
             </button>
           </>

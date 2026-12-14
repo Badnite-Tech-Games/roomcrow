@@ -2,7 +2,7 @@
 
 Native shell for the Roomcrow door display. It finds your Roomcrow server on the LAN (mDNS `_roomcrow._tcp`) or takes a manual address, then shows `https://<host>:8787/display` fullscreen in a WebView and exposes the `RoomcrowNative` bridge (brightness, volume).
 
-- The server's self-signed certificate is trusted only by SPKI pin (from mDNS, or trust-on-first-use for manual entries).
+- The server's self-signed certificate is trusted only by SPKI pin (trust-on-first-use: you confirm the fingerprint once).
 - Offline page with a 5 s retry; reloads when the network returns.
 - No Device Owner needed. If the app is Device Owner it also pins itself with lock task. `reboot` commands are ignored.
 
@@ -17,7 +17,7 @@ Sideload `out/roomcrow-screen.apk` (`adb install -r out/roomcrow-screen.apk`, or
 
 ## Settings / exit
 
-Tap 7 times quickly in the top-left corner of the screen to open Settings: change server, change PIN, **Exit kiosk** (default PIN `0000`, change it).
+Tap 7 times quickly in the top-left corner of the screen to open Settings: change server, change PIN, **Exit kiosk**. The PIN guards all of Settings and is chosen on first use.
 
 ## Build
 
