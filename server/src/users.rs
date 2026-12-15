@@ -246,6 +246,9 @@ pub async fn update(a: Admin, State(st): State<Shared>, Path(id): Path<i64>, Jso
     }
     let mut hash = None;
     if let Some(p) = r.password.filter(|p| !p.is_empty()) {
+        if own {
+            return Err(bad("kendi şifrenizi anahtar simgesinden değiştirin"));
+        }
         if p.chars().count() < 8 {
             return Err(bad("şifre en az 8 karakter olmalı"));
         }

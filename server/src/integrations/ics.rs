@@ -496,7 +496,8 @@ pub fn expand(cal: &Cal, from: i64, to: i64) -> Vec<Occ> {
         start,
         end,
     };
-    for e in &cal.events {
+    // Bounded work for a hostile feed: at most 2000 events are expanded.
+    for e in cal.events.iter().take(2000) {
         let (Some(s), Some(sp)) = (&e.start, span(e)) else { continue };
         if e.rid.is_some() {
             if !e.cancelled && s.utc() + sp > from && s.utc() < to {

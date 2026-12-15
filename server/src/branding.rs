@@ -75,11 +75,12 @@ pub async fn display_lang(db: &sqlx::SqlitePool) -> R<&'static str> {
     Ok(if get(db, "display_lang").await?.as_deref() == Some("en") { "en" } else { "tr" })
 }
 
-pub async fn settings_get(_: Admin, State(st): State<Shared>) -> R<Json<Value>> {
+pub async fn settings_get(a: Admin, State(st): State<Shared>) -> R<Json<Value>> {
     let mut v = payload(&st).await?;
     v["city"] = json!(get(&st.db, "city").await?);
     v["screen_lock"] = json!(screen_lock(&st.db).await?);
-    v["cfg"] = cfg_all(&st.db).await?;
+    // Wi-Fi password, listen address and allowed networks only for roles that may change settings.
+    v["cfg"] = if crate::users::allows(&a.role, crate::users::Perm::Settings) { cfg_all(&st.db).await? } else { cfg_public(&st.db).await? };
     Ok(Json(v))
 }
 

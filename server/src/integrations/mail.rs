@@ -564,14 +564,14 @@ enum Trust {
     No,
 }
 
-/// The From header is untrusted. With `authserv_id` set, only the Authentication-Results header of that
-/// server counts; otherwise the topmost one (added by our own MTA; a forger can only append below it).
+/// The From header is untrusted. Only the Authentication-Results header of our own server (`authserv_id`)
+/// counts. Without `authserv_id` nothing is Verified: a sender can forge the header.
 fn trust(m: &mailparse::ParsedMail, c: &ImapCfg, from: &str) -> Trust {
     let dom = from.rsplit_once('@').map(|(_, d)| d.to_ascii_lowercase()).unwrap_or_default();
     let mut results = m.headers.iter().filter(|h| h.get_key().eq_ignore_ascii_case("Authentication-Results")).map(|h| h.get_value().to_ascii_lowercase());
     let id = c.authserv_id.trim().to_ascii_lowercase();
     let chosen = if id.is_empty() {
-        results.next()
+        None
     } else {
         results.find(|r| r.split(';').next().and_then(|h| h.split_whitespace().next()) == Some(id.as_str()))
     };
@@ -838,10 +838,11 @@ mod tests {
         let t = |raw: String, c: &ImapCfg| trust(&mailparse::parse_mail(raw.as_bytes()).unwrap(), c, "a@corp.com");
         assert_eq!(t(mk(""), &cfg(&[], "")), Trust::No, "no header, no list");
         assert_eq!(t(mk(""), &cfg(&["corp.com"], "")), Trust::ListOnly, "list only creates");
-        assert_eq!(t(mk("Authentication-Results: mx; dkim=pass header.d=corp.com\r\n"), &cfg(&[], "")), Trust::Verified);
-        assert_eq!(t(mk("Authentication-Results: mx; dkim=fail header.d=corp.com; spf=none\r\n"), &cfg(&["corp.com"], "")), Trust::No);
-        assert_eq!(t(mk("Authentication-Results: mx; dkim=pass header.d=evil.com\r\n"), &cfg(&[], "")), Trust::No, "pass for another domain");
-        assert_eq!(t(mk("Authentication-Results: mx; dkim=pass header.d=evil.com; dmarc=fail header.from=corp.com\r\n"), &cfg(&[], "")), Trust::No);
+        assert_eq!(t(mk("Authentication-Results: mx; dkim=pass header.d=corp.com\r\n"), &cfg(&[], "mx")), Trust::Verified);
+        assert_eq!(t(mk("Authentication-Results: mx; dkim=pass header.d=corp.com\r\n"), &cfg(&["corp.com"], "")), Trust::ListOnly, "no authserv_id: never verified");
+        assert_eq!(t(mk("Authentication-Results: mx; dkim=fail header.d=corp.com; spf=none\r\n"), &cfg(&["corp.com"], "mx")), Trust::No);
+        assert_eq!(t(mk("Authentication-Results: mx; dkim=pass header.d=evil.com\r\n"), &cfg(&[], "mx")), Trust::No, "pass for another domain");
+        assert_eq!(t(mk("Authentication-Results: mx; dkim=pass header.d=evil.com; dmarc=fail header.from=corp.com\r\n"), &cfg(&[], "mx")), Trust::No);
     }
 
     #[test]
