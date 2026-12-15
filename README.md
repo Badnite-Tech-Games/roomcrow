@@ -1,6 +1,6 @@
 <p align="center"><img src="assets/roomcrow.svg" width="96" alt="Roomcrow logo"></p>
 <h1 align="center">Roomcrow</h1>
-<p align="center"><a href="https://github.com/Badnite-Tech-Games/roomcrow/releases/latest"><img src="https://img.shields.io/github/v/release/Badnite-Tech-Games/roomcrow?label=release" alt=""></a> <a href="https://github.com/Badnite-Tech-Games/roomcrow/actions/workflows/ci.yml"><img src="https://github.com/Badnite-Tech-Games/roomcrow/actions/workflows/ci.yml/badge.svg" alt=""></a> <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt=""></a> <img src="https://img.shields.io/badge/server-Windows%20%7C%20Linux-555" alt=""> <img src="https://img.shields.io/badge/Rust-axum-b7410e" alt=""></p>
+<p align="center"><a href="https://github.com/Badnite-Tech-Games/roomcrow/releases/latest"><img src="https://img.shields.io/github/v/release/Badnite-Tech-Games/roomcrow?label=release" alt=""></a> <a href="https://github.com/Badnite-Tech-Games/roomcrow/actions/workflows/ci.yml"><img src="https://github.com/Badnite-Tech-Games/roomcrow/actions/workflows/ci.yml/badge.svg" alt=""></a> <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt=""></a> <a href="https://github.com/Badnite-Tech-Games/roomcrow/releases"><img src="https://img.shields.io/github/downloads/Badnite-Tech-Games/roomcrow/total?label=downloads&color=2ea44f" alt="Downloads"></a> <img src="https://img.shields.io/badge/server-Windows%20%7C%20Linux-555" alt=""> <img src="https://img.shields.io/badge/Rust-axum-b7410e" alt=""></p>
 <p align="center">Meeting-room door displays for your own network. One small server, any old tablet as a screen,<br>no cloud, no licence keys, no per-screen fees. Free and open source, by <a href="https://badnite.tech/software/">badnite.tech</a>.</p>
 <p align="center"><a href="https://github.com/Badnite-Tech-Games/roomcrow/releases/latest"><b>Download</b></a> · <a href="https://badnite.tech/software/#roomcrow">Website</a> · <a href="README.tr.md">Türkçe</a></p>
 
@@ -8,7 +8,7 @@
 
 ## What it does
 
-New in 0.3: users and roles, schedule views (day to year), filterable activity log, integrations (calendar feed, booking by email, webhooks, API keys, CSV), one-tap door notices, speakers and agenda, wayfinding, classification markings, video backgrounds, Android kiosk lock, password reset.
+New in 1.0: remote management for Android, Linux and Windows screens (screenshot, reboot, restart, volume, brightness, kiosk exit), `roomcrow --screen` turns any PC into a managed door screen, a kiosk PIN set from the panel, your own notices and signs with an icon library, a tidier Wi-Fi card. Since 0.3: users and roles, schedule views (day to year), filterable activity log, integrations (calendar feed, booking by email, webhooks, API keys, CSV), one-tap door notices, speakers and agenda, wayfinding, classification markings, video backgrounds, Android kiosk lock, password reset.
 
 A tablet next to each meeting-room door shows, from across the corridor, whether the room is
 **free** (green), **about to be taken** (amber, within 15 minutes) or **busy** (red), how long is
@@ -31,8 +31,8 @@ right at the door. Everything is managed from one web panel.
 - Live miniature of every screen, drawn from the same state as the door itself
 - Rooms and a built-in calendar
 - Pairing with a 6-digit code, or a QR code scanned by a phone
-- Remote commands: reload, clear cache, sleep, wake and announcements on any screen;
-  brightness, volume and reboot through the kiosk app ([Phase 2](ROADMAP.md))
+- **Remote management**: reload, clear cache, sleep, wake and announcements on any screen;
+  screenshot, restart, reboot, volume, brightness and kiosk exit on Android, Linux and Windows screens
 - **Status board**: online or offline, latency, uptime, battery, memory, resolution, version and
   the last script error of every screen, with problems flagged
 - **Audit log**: who did what, when and from which address, with filters; kept for 90 days
@@ -144,12 +144,14 @@ The installer copies the program to `/usr/local/bin/roomcrow` and writes a harde
 2. The screen shows a 6-digit code and appears in the panel under **Screens** at once.
    Pick a room and press **Add**. No typing. (Scanning the QR code with a phone or typing the code still works.)
 
-For unattended Linux or Raspberry Pi screens (Chromium under the Cage compositor), pin the
-certificate fingerprint from **Settings** so no warning ever appears:
+**Linux or Windows PC as a screen:** copy the Roomcrow program to it and run the line shown in
+**Settings > Network > Linux and Windows screens**, for example:
 ```sh
-cage -- chromium --kiosk --noerrdialogs --disable-session-crashed-bubble \
-  --ignore-certificate-errors-spki-list=<FINGERPRINT> https://<server>:8787/display
+roomcrow --screen 192.168.1.10 --pin <FINGERPRINT> --autostart
 ```
+It opens the door page in Chromium, Chrome or Edge in kiosk mode (under the Cage compositor on a Linux box
+without a desktop), trusts only your server's certificate, reopens the browser if it closes and carries out
+the panel's commands. Details: [guide](docs/GUIDE.md#4-add-screens).
 
 ### Schedule, floors, repeats
 
@@ -192,6 +194,7 @@ Run `roomcrow --uninstall` as Administrator or with `sudo`. Data is kept.
 | `--no-mdns` | | off | Do not announce the server on the network |
 | `--log` | `ROOMCROW_LOG` | `info` | `error`, `warn`, `info` or `debug` |
 | `--install`, `--uninstall` | | | Windows service or systemd unit |
+| `--screen <SERVER>` | | | Run as a door screen instead of a server (with `--pin`, `--autostart`) |
 
 Options given together with `--install` are stored in the service.
 

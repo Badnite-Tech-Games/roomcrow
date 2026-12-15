@@ -1,6 +1,6 @@
 <p align="center"><img src="assets/roomcrow.svg" width="96" alt="Roomcrow logosu"></p>
 <h1 align="center">Roomcrow</h1>
-<p align="center"><a href="https://github.com/Badnite-Tech-Games/roomcrow/releases/latest"><img src="https://img.shields.io/github/v/release/Badnite-Tech-Games/roomcrow?label=s%C3%BCr%C3%BCm" alt=""></a> <a href="https://github.com/Badnite-Tech-Games/roomcrow/actions/workflows/ci.yml"><img src="https://github.com/Badnite-Tech-Games/roomcrow/actions/workflows/ci.yml/badge.svg" alt=""></a> <a href="LICENSE"><img src="https://img.shields.io/badge/lisans-MIT-blue" alt=""></a> <img src="https://img.shields.io/badge/sunucu-Windows%20%7C%20Linux-555" alt=""> <img src="https://img.shields.io/badge/Rust-axum-b7410e" alt=""></p>
+<p align="center"><a href="https://github.com/Badnite-Tech-Games/roomcrow/releases/latest"><img src="https://img.shields.io/github/v/release/Badnite-Tech-Games/roomcrow?label=s%C3%BCr%C3%BCm" alt=""></a> <a href="https://github.com/Badnite-Tech-Games/roomcrow/actions/workflows/ci.yml"><img src="https://github.com/Badnite-Tech-Games/roomcrow/actions/workflows/ci.yml/badge.svg" alt=""></a> <a href="LICENSE"><img src="https://img.shields.io/badge/lisans-MIT-blue" alt=""></a> <a href="https://github.com/Badnite-Tech-Games/roomcrow/releases"><img src="https://img.shields.io/github/downloads/Badnite-Tech-Games/roomcrow/total?label=indirme&color=2ea44f" alt="İndirme"></a> <img src="https://img.shields.io/badge/sunucu-Windows%20%7C%20Linux-555" alt=""> <img src="https://img.shields.io/badge/Rust-axum-b7410e" alt=""></p>
 <p align="center">Kendi ağınızda çalışan toplantı odası kapı ekranları. Tek küçük sunucu, ekran olarak herhangi bir eski tablet;<br>bulut yok, lisans anahtarı yok, ekran başına ücret yok. Ücretsiz ve açık kaynak, <a href="https://badnite.tech/software/tr/">badnite.tech</a> tarafından.</p>
 <p align="center"><a href="https://github.com/Badnite-Tech-Games/roomcrow/releases/latest"><b>İndir</b></a> · <a href="https://badnite.tech/software/tr/#roomcrow">Web sitesi</a> · <a href="README.md">English</a></p>
 
@@ -8,7 +8,7 @@
 
 ## Ne işe yarar
 
-0.3 ile yeni: kullanıcılar ve roller, program görünümleri (gün–yıl), süzülebilir kayıtlar, entegrasyonlar (takvim bağlantısı, e-posta ile rezervasyon, web kancaları, API anahtarları, CSV), tek tıkla kapı duyuruları, konuşmacı ve gündem, yön tabelası, gizlilik dereceleri, video arka plan, Android kiosk kilidi, şifre sıfırlama.
+1.0 ile yeni: Android, Linux ve Windows ekranlar için uzaktan yönetim (ekran görüntüsü, yeniden başlatma, uygulamayı yeniden açma, ses, parlaklık, kiosktan çıkış), her bilgisayarı yönetilen kapı ekranına çeviren `roomcrow --screen`, panelden değişen kiosk PIN, ikon kütüphanesiyle kendi duyuru ve yön işaretleriniz, daha derli toplu Wi-Fi kartı. 0.3 ile gelenler: kullanıcılar ve roller, program görünümleri (gün–yıl), süzülebilir kayıtlar, entegrasyonlar (takvim bağlantısı, e-posta ile rezervasyon, web kancaları, API anahtarları, CSV), tek tıkla kapı duyuruları, konuşmacı ve gündem, yön tabelası, gizlilik dereceleri, video arka plan, Android kiosk kilidi, şifre sıfırlama.
 
 Her toplantı odasının kapısındaki tablet, koridorun öbür ucundan okunacak şekilde odanın
 **müsait** (yeşil), **birazdan dolu** (turuncu, 15 dakika içinde) ya da **dolu** (kırmızı)
@@ -31,8 +31,8 @@ yapılabilir, süren toplantı erken bitirilebilir. Her şey tek bir web panelin
 - Her ekranın canlı küçük önizlemesi, kapıdaki ekranla aynı veriden çizilir
 - Odalar ve yerleşik takvim
 - 6 haneli kodla ya da telefonla QR okutarak eşleştirme
-- Uzaktan komut: her ekranda yenile, önbelleği temizle, uyut, uyandır ve duyuru;
-  parlaklık, ses ve yeniden başlatma kiosk uygulamasıyla ([2. aşama](ROADMAP.md))
+- **Uzaktan yönetim**: her ekranda yenile, önbelleği temizle, uyut, uyandır ve duyuru;
+  Android, Linux ve Windows ekranlarda ekran görüntüsü, yeniden başlatma, ses, parlaklık ve kiosktan çıkış
 - **Durum panosu**: her ekranın çevrimiçi/çevrimdışı durumu, gecikmesi, açık kalma süresi, pili,
   belleği, çözünürlüğü, sürümü ve son betik hatası; sorunlular işaretlenir
 - **Denetim kaydı**: kim, ne zaman, hangi adresten, ne yaptı; filtreli, 90 gün saklanır
@@ -146,7 +146,14 @@ ağdan TCP 8787 ve UDP 5353'e izin verin.
 2. Ekran 6 haneli kodu gösterir ve panelde **Ekranlar** altında hemen belirir. Odayı seçip **Ekle**'ye basın.
    Yazmak gerekmez. (QR kodu telefonla okumak ya da kodu yazmak hâlâ çalışır.)
 
-Başında kimse olmayan Linux ya da Raspberry Pi ekranlarında sertifika parmak izini **Ayarlar**'dan alıp sabitleyin.
+**Linux ya da Windows bilgisayarı ekran yapmak:** Roomcrow programını o bilgisayara kopyalayıp
+**Ayarlar > Ağ > Linux ve Windows ekranları** altındaki satırı çalıştırın, örneğin:
+```sh
+roomcrow --screen 192.168.1.10 --pin <PARMAK_IZI> --autostart
+```
+Kapı sayfasını Chromium, Chrome ya da Edge'de kiosk modunda açar (masaüstü olmayan Linux'ta Cage altında),
+yalnız sizin sunucunuzun sertifikasına güvenir, tarayıcı kapanırsa yeniden açar ve panel komutlarını uygular.
+Ayrıntı: [rehber](docs/GUIDE.tr.md#4-ekran-ekleme).
 
 ### Program, katlar, tekrarlar
 
@@ -191,6 +198,7 @@ Yönetici olarak ya da `sudo` ile `roomcrow --uninstall`. Veriler silinmez.
 | `--no-mdns` | | kapalı | Sunucuyu ağda duyurma |
 | `--log` | `ROOMCROW_LOG` | `info` | `error`, `warn`, `info` ya da `debug` |
 | `--install`, `--uninstall` | | | Windows servisi ya da systemd birimi |
+| `--screen <SUNUCU>` | | | Sunucu değil kapı ekranı olarak çalış (`--pin`, `--autostart` ile) |
 
 `--install` ile birlikte verilen seçenekler servise kaydedilir.
 

@@ -2,6 +2,7 @@ import { Cloud, CloudDrizzle, CloudFog, CloudLightning, CloudMoon, CloudRain, Cl
 import { useEffect, useRef, useState } from 'react'
 import type { Branding, Ev, Look, PairedState, Weather } from '../api'
 import { DEFAULT_LOOK } from '../api'
+import { setCustom, type CustomDef } from '../presets'
 import { fmtDay } from '../api'
 import QRCode from 'qrcode'
 import { locale, t } from '../i18n'
@@ -16,7 +17,7 @@ type Ext = {
   notice_note?: string
   timeline?: { t?: string; title?: string }[] | null
 }
-type Cfg = { work_start?: string; work_end?: string; time_fmt?: string; quick_minutes?: number }
+type Cfg = { work_start?: string; work_end?: string; time_fmt?: string; quick_minutes?: number; custom_notices?: CustomDef[]; custom_ways?: CustomDef[] }
 type RoomX = { wayfinding?: { k: string; a: string }[]; default_notices?: string[] }
 type Wifi = { ssid: string; password: string } | null
 const ext = (e?: Ev) => (e ?? {}) as Ev & Ext
@@ -85,6 +86,7 @@ export function RoomScreen({ state, now, onBook, onEnd, pending }: Props) {
   const look = { ...DEFAULT_LOOK, ...state.look }
   const cfg = ((state.branding as { cfg?: Cfg } | undefined)?.cfg ?? {}) as Cfg
   hc = look.h24 && cfg.time_fmt !== '12' ? 'h23' : 'h12'
+  setCustom(cfg)
   const align = look.layout === 'centered' && look.align === 'left' ? 'center' : look.align
   const cls = `rs lay-${look.layout} fs-${look.font_scale} ff-${look.font} al-${align} rd-${look.radius}`
   const top = (title: string, sub?: string) => <TopBar branding={state.branding} look={look} title={title} sub={sub} nowS={nowS} />
@@ -122,7 +124,11 @@ export function RoomScreen({ state, now, onBook, onEnd, pending }: Props) {
   const wifi = (state as { wifi?: Wifi }).wifi ?? null
   const focus = ext(current ?? (status === 'soon' ? next : undefined))
   const mark = focus.classification || null
-  const notices = [...new Set([...(focus.notices ?? []), ...(room.default_notices ?? [])])].map(notice)
+  const notices = [...new Set([...(focus.notices ?? []), ...(room.default_notices ?? [])])].map(notice).filter((n) => !n.gone)
+  // Wi-Fi is a card of its own in the side column, not a chip: it carries a QR and a password.
+  const showWifi = !!wifi && notices.some((n) => n.key === 'wifi')
+  // The minimal layout has no side column: the card then sits under the notices.
+  const wifiSide = showWifi && look.layout !== 'minimal'
   const priv = !!mark || notices.some((n) => n.key === 'private')
   const hot = notices.filter((n) => n.hot)
   const agenda = focus.show_agenda ? (focus.timeline ?? []).filter((x) => x.t && x.title) : []
@@ -138,7 +144,7 @@ export function RoomScreen({ state, now, onBook, onEnd, pending }: Props) {
 
   const showUp = look.upcoming && !agenda.length && look.upcoming_n > 0 && upcoming.length > 0
   const hasRing = !!(current || (status === 'soon' && next)) && look.ring
-  const side = hasRing || agenda.length > 0 || showUp
+  const side = hasRing || agenda.length > 0 || showUp || wifiSide
   const rich = hot.length > 0 || agenda.length > 0 || notices.length > 0 || !!ext(current).speakers?.length
 
   let ring: { pct: number; value: number; caption: string } | null = null
@@ -190,12 +196,15 @@ export function RoomScreen({ state, now, onBook, onEnd, pending }: Props) {
         ) : (
           <div className="scr-sub">{!look.next ? null : next ? t('Sıradaki toplantı {t}', { t: fmtTime(next.starts_at) }) : t('Bugün başka toplantı yok')}</div>
         )}
-        <Notices items={notices.filter((n) => !n.hot && n.key !== 'private')} wifi={wifi} note={focus.notice_note} />
+        <Notices items={notices.filter((n) => !n.hot && n.key !== 'private' && !(n.key === 'wifi' && showWifi))} note={focus.notice_note} />
+        {showWifi && !wifiSide && <WifiCard wifi={wifi!} />}
       </div>
 
       {side && (
         <div className="scr-side">
       {ring && look.ring && <Ring {...ring} />}
+
+      {wifiSide && <WifiCard wifi={wifi!} />}
 
       {agenda.length > 0 && <Agenda items={agenda} nowS={nowS} />}
 
@@ -450,21 +459,17 @@ function Marking({ cls }: { cls: string }) {
   )
 }
 
-function Notices({ items, wifi, note }: { items: ReturnType<typeof notice>[]; wifi: Wifi; note?: string }) {
+function Notices({ items, note }: { items: ReturnType<typeof notice>[]; note?: string }) {
   if (!items.length && !note) return null
   return (
     <div className="scr-notices">
-      {items.map((n) =>
-        n.key === 'wifi' && wifi ? (
-          <WifiCard key={n.key} wifi={wifi} />
-        ) : (
-          <div key={n.key} className="nt">
-            <n.Icon />
-            <span>{n.label}</span>
-            {n.time && <b>{n.time}</b>}
-          </div>
-        ),
-      )}
+      {items.map((n) => (
+        <div key={n.key} className="nt">
+          <n.Icon />
+          <span>{n.label}</span>
+          {n.time && <b>{n.time}</b>}
+        </div>
+      ))}
       {note && <div className="nt-note">{note}</div>}
     </div>
   )
@@ -478,13 +483,14 @@ function WifiCard({ wifi }: { wifi: { ssid: string; password: string } }) {
     QRCode.toDataURL(`WIFI:T:WPA;S:${esc(wifi.ssid)};P:${esc(wifi.password)};;`, { margin: 0, width: 200 }).then(setQr, () => setQr(''))
   }, [wifi.ssid, wifi.password])
   return (
-    <div className="nt wifi">
-      <Wifi />
+    <div className="scr-wifi">
+      {qr && <img src={qr} alt="" />}
       <div>
-        <span>{wifi.ssid}</span>
+        <span>
+          <Wifi /> {wifi.ssid}
+        </span>
         <b>{wifi.password}</b>
       </div>
-      {qr && <img src={qr} alt="" />}
     </div>
   )
 }

@@ -1,26 +1,21 @@
-"""One-off: generate mipmap launcher PNGs (needs Pillow). Run from android\\: python tools/make_icons.py"""
+"""Launcher icons from the brand mark (assets/roomcrow.svg). Needs Pillow.
+
+Render three PNGs of the mark first (any SVG renderer, e.g. headless Chrome):
+  legacy.png  512x512  rounded square with the mark (Android 7)
+  fg.png      432x432  the mark alone, transparent, inside the adaptive 66/108 safe zone
+  bg.png      432x432  the dark gradient
+Then, from android\\: python tools/make_icons.py <folder with the PNGs>
+"""
 import os
-from PIL import Image, ImageDraw
+import sys
+from PIL import Image
 
-SIZES = {"mdpi": 48, "hdpi": 72, "xhdpi": 96, "xxhdpi": 144, "xxxhdpi": 192}
-S = 512  # draw large, downscale
-
-img = Image.new("RGBA", (S, S), (0, 0, 0, 0))
-d = ImageDraw.Draw(img)
-d.rounded_rectangle((0, 0, S - 1, S - 1), radius=110, fill=(20, 26, 36, 255))
-# door: arched white shape + dark inner panel + knob
-d.rounded_rectangle((150, 90, 362, 430), radius=100, fill=(255, 255, 255, 255))
-d.rectangle((150, 200, 362, 430), fill=(255, 255, 255, 255))
-d.rounded_rectangle((185, 125, 327, 395), radius=70, fill=(20, 26, 36, 255))
-d.rectangle((185, 200, 327, 395), fill=(20, 26, 36, 255))
-d.ellipse((290, 270, 312, 292), fill=(255, 255, 255, 255))
-# little bird (crow) silhouette in the panel
-d.ellipse((215, 250, 285, 300), fill=(255, 255, 255, 255))
-d.polygon([(280, 262), (305, 270), (280, 278)], fill=(255, 255, 255, 255))
-d.polygon([(215, 270), (190, 300), (225, 290)], fill=(255, 255, 255, 255))
-
-for name, px in SIZES.items():
+src = sys.argv[1]
+DENS = {"mdpi": 1, "hdpi": 1.5, "xhdpi": 2, "xxhdpi": 3, "xxxhdpi": 4}
+for name, k in DENS.items():
     out = os.path.join("res", f"mipmap-{name}")
     os.makedirs(out, exist_ok=True)
-    img.resize((px, px), Image.LANCZOS).save(os.path.join(out, "ic_launcher.png"))
+    Image.open(os.path.join(src, "legacy.png")).resize((round(48 * k),) * 2, Image.LANCZOS).save(os.path.join(out, "ic_launcher.png"))
+    for layer in ("fg", "bg"):
+        Image.open(os.path.join(src, f"{layer}.png")).convert("RGBA").resize((round(108 * k),) * 2, Image.LANCZOS).save(os.path.join(out, f"ic_launcher_{layer}.png"))
 print("ok")

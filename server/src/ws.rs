@@ -25,11 +25,78 @@ pub struct Hub {
     admins: broadcast::Sender<String>,
     /// Last measured round trip per connected device, in ms.
     pub rtt: Mutex<HashMap<String, u32>>,
+    /// Newest screenshot per device: (taken at, content type, bytes). Memory only, one per screen.
+    pub shots: Mutex<HashMap<String, (i64, &'static str, Vec<u8>)>>,
+    /// When the panel last asked each screen for a screenshot; uploads are accepted only within 60 s of it.
+    pub shot_asked: Mutex<HashMap<String, i64>>,
+    /// One-time codes from `/api/agent/handoff`: code -> (device token, issued at).
+    pub handoffs: Mutex<HashMap<String, (String, i64)>>,
+    /// Screen agents (`roomcrow --screen`, Linux/Windows): last poll time and queued commands.
+    agents: Mutex<HashMap<String, (i64, Vec<Value>)>>,
+    agent_wake: tokio::sync::Notify,
 }
 
 impl Hub {
     pub fn new() -> Self {
-        Self { devices: Mutex::default(), admins: broadcast::channel(64).0, rtt: Mutex::default() }
+        Self {
+            devices: Mutex::default(),
+            admins: broadcast::channel(64).0,
+            rtt: Mutex::default(),
+            shots: Mutex::default(),
+            shot_asked: Mutex::default(),
+            handoffs: Mutex::default(),
+            agents: Mutex::default(),
+            agent_wake: tokio::sync::Notify::new(),
+        }
+    }
+
+    /// An agent that polled within the last 40 s (polls hold 25 s).
+    pub fn agent_online(&self, id: &str) -> bool {
+        self.agents.lock().unwrap().get(id).is_some_and(|(at, _)| crate::db::now() - at < 40)
+    }
+
+    /// Queues a command for a screen's agent; false when none is polling. At most 20 wait.
+    pub fn agent_send(&self, id: &str, msg: Value) -> bool {
+        let mut a = self.agents.lock().unwrap();
+        let ok = match a.get_mut(id) {
+            Some((at, q)) if crate::db::now() - *at < 40 => {
+                if q.len() >= 20 {
+                    q.remove(0);
+                }
+                q.push(msg);
+                true
+            }
+            _ => false,
+        };
+        drop(a);
+        self.agent_wake.notify_waiters();
+        ok
+    }
+
+    /// Long poll: returns queued commands at once, or waits up to `wait` for one.
+    pub async fn agent_poll(&self, id: &str, wait: Duration) -> Vec<Value> {
+        let deadline = tokio::time::Instant::now() + wait;
+        loop {
+            // Registered before the queue check, so a command queued in between still wakes us.
+            let woke = self.agent_wake.notified();
+            {
+                let mut a = self.agents.lock().unwrap();
+                let e = a.entry(id.to_string()).or_insert((0, vec![]));
+                e.0 = crate::db::now();
+                if !e.1.is_empty() {
+                    return std::mem::take(&mut e.1);
+                }
+            }
+            if tokio::time::timeout_at(deadline, woke).await.is_err() {
+                return vec![];
+            }
+        }
+    }
+
+    pub fn agent_forget(&self, id: &str) {
+        self.agents.lock().unwrap().remove(id);
+        self.shots.lock().unwrap().remove(id);
+        self.shot_asked.lock().unwrap().remove(id);
     }
 
     pub fn send(&self, id: &str, msg: &Value) -> bool {

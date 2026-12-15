@@ -12,6 +12,7 @@ import { SettingsPage } from './SettingsPage'
 import { SchedulePage } from './Schedule'
 import { PwInput } from './PwInput'
 import { PasswordSheet, roleName, UsersPage } from './Users'
+import { setCustom } from '../presets'
 
 type Auth = { setup_needed: boolean; logged_in: boolean }
 export type Me = { id: number; username: string; display_name: string | null; role: string; perms: string[] }
@@ -215,6 +216,8 @@ function Shell({ onLogout, onAuthLost, info, onBrand, me }: { onLogout: () => vo
     api<Room[]>('/api/rooms').then(setRooms).catch(lost)
     api<DeviceRow[]>('/api/devices').then(setDevices).catch(lost)
     api<Pending[]>('/api/pending').then(setPending).catch(lost)
+    // Custom notices and signs feed every notice picker.
+    api<{ cfg: Parameters<typeof setCustom>[0] }>('/api/settings').then((s) => setCustom(s.cfg)).catch(() => {})
     setTick((t) => t + 1)
   }, [onAuthLost])
 

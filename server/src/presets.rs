@@ -21,6 +21,49 @@ pub const WAY_KINDS: &[&str] =
     &["entry", "exit", "emergency", "restroom", "elevator", "stairs", "reception", "cafeteria", "prayer", "parking", "wifi_zone"];
 pub const WAY_DIRS: &[&str] = &["left", "right", "up", "down", "straight"];
 
+/// Custom notice / sign keys made in the panel: `x_` + 1-24 of [a-z0-9]. A key whose definition was deleted
+/// later simply stops showing on the door.
+fn custom_key(k: &str) -> bool {
+    k.strip_prefix("x_").is_some_and(|r| (1..=24).contains(&r.len()) && r.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit()))
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+pub struct CustomDef {
+    pub key: String,
+    pub icon: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tone: Option<String>,
+    #[serde(default)]
+    pub tr: String,
+    #[serde(default)]
+    pub en: String,
+}
+
+/// Validates the custom notice (`tones`) or sign catalogue; returns JSON text, None when empty.
+pub fn custom_defs(list: &[CustomDef], tones: bool) -> R<Option<String>> {
+    if list.len() > 30 {
+        return Err(bad("en fazla 30 özel kayıt"));
+    }
+    let mut seen = vec![];
+    let mut clean = vec![];
+    for d in list {
+        let (tr, en) = (d.tr.trim(), d.en.trim());
+        let text_ok = |s: &str| s.chars().count() <= 60 && !s.chars().any(char::is_control);
+        let icon_ok = (1..=40).contains(&d.icon.len()) && d.icon.bytes().all(|b| b.is_ascii_alphanumeric());
+        let tone_ok = match (&d.tone, tones) {
+            (None, _) => true,
+            (Some(t), true) => ["info", "ok", "warn", "danger", "neutral"].contains(&t.as_str()),
+            (Some(_), false) => false,
+        };
+        if !custom_key(&d.key) || seen.contains(&d.key.as_str()) || !icon_ok || !tone_ok || (tr.is_empty() && en.is_empty()) || !text_ok(tr) || !text_ok(en) {
+            return Err(bad("geçersiz özel kayıt"));
+        }
+        seen.push(d.key.as_str());
+        clean.push(CustomDef { key: d.key.clone(), icon: d.icon.clone(), tone: d.tone.clone(), tr: tr.into(), en: en.into() });
+    }
+    Ok((!clean.is_empty()).then(|| serde_json::to_string(&clean).unwrap_or_default()))
+}
+
 fn time_ok(s: &str) -> bool {
     let b = s.as_bytes();
     b.len() == 5 && b[2] == b':' && s[..2].parse::<u8>().is_ok_and(|h| h < 24) && s[3..].parse::<u8>().is_ok_and(|m| m < 60)
@@ -37,7 +80,7 @@ pub fn notices(list: &[String]) -> R<Option<String>> {
             Some((b, p)) => (b, Some(p)),
             None => (k.as_str(), None),
         };
-        if !NOTICES.contains(&base) || param.is_some_and(|p| !TIMED.contains(&base) || !time_ok(p)) || seen.contains(&base) {
+        if !(NOTICES.contains(&base) || custom_key(base)) || param.is_some_and(|p| !TIMED.contains(&base) || !time_ok(p)) || seen.contains(&base) {
             return Err(bad("geçersiz duyuru"));
         }
         seen.push(base);
@@ -106,7 +149,7 @@ pub fn wayfinding(list: &[Way]) -> R<Option<String>> {
     if list.len() > 6 {
         return Err(bad("en fazla 6 yön işareti"));
     }
-    if list.iter().any(|w| !WAY_KINDS.contains(&w.k.as_str()) || !WAY_DIRS.contains(&w.a.as_str())) {
+    if list.iter().any(|w| !(WAY_KINDS.contains(&w.k.as_str()) || custom_key(&w.k)) || !WAY_DIRS.contains(&w.a.as_str())) {
         return Err(bad("geçersiz yön işareti"));
     }
     Ok((!list.is_empty()).then(|| serde_json::to_string(list).unwrap_or_default()))
@@ -122,5 +165,18 @@ mod tests {
         assert!(notices(&["wifi@12:30".into()]).is_err());
         assert!(notices(&["break@25:00".into()]).is_err());
         assert!(notices(&["wifi".into(), "wifi".into()]).is_err());
+        assert!(notices(&["x_bike1".into()]).is_ok());
+        assert!(notices(&["x_Bad".into()]).is_err());
+        assert!(notices(&["x_".into()]).is_err());
+    }
+
+    #[test]
+    fn custom_validate() {
+        let d = |key: &str, tone: Option<&str>| CustomDef { key: key.into(), icon: "Bike".into(), tone: tone.map(String::from), tr: "Bisiklet".into(), en: "".into() };
+        assert!(custom_defs(&[d("x_a1", Some("warn"))], true).is_ok_and(|v| v.is_some()));
+        assert!(custom_defs(&[d("x_a1", Some("loud"))], true).is_err());
+        assert!(custom_defs(&[d("x_a1", Some("warn"))], false).is_err());
+        assert!(custom_defs(&[d("x_a1", None), d("x_a1", None)], false).is_err());
+        assert!(custom_defs(&[d("wifi", None)], false).is_err());
     }
 }

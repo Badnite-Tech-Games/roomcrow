@@ -275,6 +275,24 @@ public class DisplayActivity extends Activity {
         if (wv != null) wv.post(new Runnable() { @Override public void run() { injectInsets(); } });
     }
 
+    /** Draws the WebView into a JPEG (max 1280 px wide) and lets the page upload it with its own token. */
+    private void screenshot() {
+        if (wv == null || wv.getWidth() == 0) return;
+        try {
+            float k = Math.min(1f, 1280f / wv.getWidth());
+            Bitmap bm = Bitmap.createBitmap(Math.round(wv.getWidth() * k), Math.round(wv.getHeight() * k), Bitmap.Config.RGB_565);
+            android.graphics.Canvas cv = new android.graphics.Canvas(bm);
+            cv.scale(k, k);
+            wv.draw(cv);
+            java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+            bm.compress(Bitmap.CompressFormat.JPEG, 70, out);
+            bm.recycle();
+            String b64 = Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP);
+            wv.evaluateJavascript("(function(){var s=atob('" + b64 + "'),a=new Uint8Array(s.length);for(var i=0;i<s.length;i++)a[i]=s.charCodeAt(i);"
+                    + "fetch('/api/display/screenshot',{method:'POST',headers:{'Authorization':'Bearer '+localStorage.getItem('rc_device_token'),'Content-Type':'image/jpeg'},body:a})})()", null);
+        } catch (Throwable ignored) { }
+    }
+
     private final class Bridge {
         @JavascriptInterface
         public void brand(String company, String logo) {
@@ -286,6 +304,17 @@ public class DisplayActivity extends Activity {
 
         @JavascriptInterface
         public String platform() { return "android"; }
+
+        /** {"salt","hash","default"} from the door state: the panel's kiosk PIN, checked offline in Settings. */
+        @JavascriptInterface
+        public void kioskPin(String json) {
+            try {
+                JSONObject o = new JSONObject(json);
+                String salt = o.optString("salt"), hash = o.optString("hash");
+                if (salt.length() <= 64 && hash.matches("[0-9a-f]{64}"))
+                    Cfg.setKioskPin(DisplayActivity.this, salt, hash, o.optBoolean("default", false));
+            } catch (Exception ignored) { }
+        }
 
         @JavascriptInterface
         public String info() {
@@ -316,7 +345,31 @@ public class DisplayActivity extends Activity {
                     AudioManager a = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
                     a.setStreamVolume(AudioManager.STREAM_MUSIC,
                             Math.round(a.getStreamMaxVolume(AudioManager.STREAM_MUSIC) * arg / 100f), 0);
-                } // reboot: needs Device Owner, ignored
+                } else if ("mute".equals(cmd)) {
+                    AudioManager a = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
+                    a.adjustStreamVolume(AudioManager.STREAM_MUSIC, o.optBoolean("arg", true) ? AudioManager.ADJUST_MUTE : AudioManager.ADJUST_UNMUTE, 0);
+                } else if ("reboot".equals(cmd)) {
+                    // Only a Device Owner may reboot; otherwise the command is ignored.
+                    if (Kiosk.isOwner(DisplayActivity.this)) {
+                        try {
+                            ((DevicePolicyManager) getSystemService(Context.DEVICE_POLICY_SERVICE))
+                                    .reboot(new android.content.ComponentName(DisplayActivity.this, AdminReceiver.class));
+                        } catch (Exception ignored) { }
+                    }
+                } else if ("restart_app".equals(cmd)) {
+                    runOnUiThread(new Runnable() { @Override public void run() { recreate(); } });
+                } else if ("exit_kiosk".equals(cmd)) {
+                    runOnUiThread(new Runnable() {
+                        @Override public void run() {
+                            Kiosk.unlock(DisplayActivity.this);
+                            try { startActivity(new Intent(android.provider.Settings.ACTION_HOME_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); }
+                            catch (Exception ignored) { }
+                            finishAffinity();
+                        }
+                    });
+                } else if ("screenshot".equals(cmd)) {
+                    runOnUiThread(new Runnable() { @Override public void run() { screenshot(); } });
+                }
             } catch (Exception ignored) { }
         }
     }

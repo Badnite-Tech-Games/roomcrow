@@ -212,7 +212,7 @@ nav { display: grid; gap: 2px; }
 @keyframes slide-in { from { transform: translateX(24px); opacity: 0; } }
 .inspector-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 18px; }
 .inspector-head h2 { font: 600 19px var(--display); letter-spacing: -0.015em; }
-.action-grid { display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px; margin-bottom: 20px; }
+.action-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-bottom: 20px; }
 .action {
   display: grid; justify-items: center; gap: 6px; padding: 10px 2px 8px; border-radius: 12px;
   background: var(--surface); box-shadow: var(--card-shadow); font-size: 10.5px; color: var(--label-2);
@@ -447,7 +447,6 @@ html.is-display, html.is-display body { background: #000; overflow: hidden; curs
 .rich .scr-sub { margin-top: calc(1.2 * var(--u)); }
 .rich .scr-notices { margin-top: calc(1.2 * var(--u)); max-height: none; }
 .rich .scr-hot { margin-bottom: calc(1 * var(--u)); padding: calc(0.8 * var(--u)) calc(2.2 * var(--u)); font-size: calc(3.2 * var(--u) * var(--fs)); }
-.rich .nt.wifi img { width: calc(6.5 * var(--u)); height: calc(6.5 * var(--u)); }
 /* centered: one axis, the ring and list in a row beneath */
 .lay-centered .scr-body { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto; row-gap: calc(2 * var(--u)); }
 .lay-centered .scr-main { text-align: center; align-self: center; }
@@ -507,11 +506,12 @@ html.is-display, html.is-display body { background: #000; overflow: hidden; curs
 .nt { display: inline-flex; align-items: center; gap: calc(1 * var(--u)); max-width: 100%; padding: calc(0.9 * var(--u)) calc(1.8 * var(--u)); border-radius: calc(1.6 * var(--u) * var(--r)); background: rgba(0, 0, 0, 0.26); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.18); font: 600 calc(2.6 * var(--u) * var(--fs))/1.1 var(--font); }
 .nt svg { width: calc(3.2 * var(--u)); height: calc(3.2 * var(--u)); flex: none; }
 .nt b { padding: calc(0.3 * var(--u)) calc(1 * var(--u)); border-radius: 999px; background: rgba(255, 255, 255, 0.9); color: #111; font-variant-numeric: tabular-nums; }
-.nt.wifi { padding: calc(1.2 * var(--u)) calc(1.6 * var(--u)); gap: calc(1.4 * var(--u)); }
-.nt.wifi div { display: grid; gap: calc(0.4 * var(--u)); min-width: 0; }
-.nt.wifi span { font-size: calc(2.2 * var(--u) * var(--fs)); opacity: 0.8; overflow: hidden; text-overflow: ellipsis; }
-.nt.wifi b { background: none; color: #fff; padding: 0; font: 700 calc(3.2 * var(--u) * var(--fs))/1 var(--mono, ui-monospace, Menlo, Consolas, monospace); overflow: hidden; text-overflow: ellipsis; }
-.nt.wifi img { width: calc(8 * var(--u)); height: calc(8 * var(--u)); padding: calc(0.7 * var(--u)); border-radius: calc(1 * var(--u)); background: #fff; image-rendering: pixelated; }
+.scr-wifi { display: flex; flex-direction: column; align-items: center; gap: calc(1 * var(--u)); width: 100%; max-width: calc(30 * var(--u)); padding: calc(1.4 * var(--u)); border-radius: calc(2 * var(--u) * var(--r)); background: rgba(0, 0, 0, 0.26); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.18); text-align: center; }
+.scr-wifi img { width: calc(13 * var(--u)); height: calc(13 * var(--u)); padding: calc(0.8 * var(--u)); border-radius: calc(1.2 * var(--u)); background: #fff; image-rendering: pixelated; }
+.scr-wifi div { display: grid; gap: calc(0.3 * var(--u)); min-width: 0; max-width: 100%; }
+.scr-wifi span { display: inline-flex; align-items: center; justify-content: center; gap: calc(0.6 * var(--u)); font: 600 calc(2 * var(--u) * var(--fs))/1.1 var(--font); opacity: 0.85; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.scr-wifi span svg { width: calc(2.4 * var(--u)); height: calc(2.4 * var(--u)); flex: none; }
+.scr-wifi b { font: 700 calc(2.4 * var(--u) * var(--fs))/1.1 var(--mono, ui-monospace, Menlo, Consolas, monospace); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .nt-note { flex: 1 1 auto; min-width: 0; white-space: nowrap; font-size: calc(2.4 * var(--u) * var(--fs)); opacity: 0.85; overflow: hidden; text-overflow: ellipsis; }
 .scr-spk { display: flex; flex-wrap: wrap; align-items: center; gap: calc(0.8 * var(--u)); margin-top: calc(1.6 * var(--u)); font-size: calc(2.6 * var(--u) * var(--fs)); }
 .scr-spk > span { flex-basis: 100%; font-size: calc(1.9 * var(--u)); text-transform: uppercase; letter-spacing: 0.08em; opacity: 0.7; }
@@ -557,6 +557,11 @@ html.is-display, html.is-display body { background: #000; overflow: hidden; curs
 .secret-actions { display: flex; gap: 8px; margin-top: 20px; }
 .secret-actions button { flex: 1; height: 40px; border-radius: 10px; background: rgba(118, 118, 128, 0.3); color: #fff; }
 .secret-actions .primary { background: #0a84ff; }
+.secret-exit { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 18px; }
+.secret-exit input { flex: 1; min-width: 0; height: 40px; padding: 0 12px; border: 0; border-radius: 10px; background: rgba(118, 118, 128, 0.32); color: #fff; letter-spacing: 0.1em; }
+.secret-exit button { height: 40px; padding: 0 14px; border-radius: 10px; background: #ff453a; color: #fff; }
+.secret-exit button:disabled { opacity: 0.5; }
+.secret-exit span { width: 100%; font-size: 13px; color: rgba(235, 235, 245, 0.7); }
 .pw-sheet { position: fixed; top: 0; right: 0; bottom: 0; left: 0; z-index: 70; display: grid; place-items: center; background: rgba(0, 0, 0, 0.62); }
 .pw-card { width: min(520px, 88vw); padding: 28px; border-radius: 24px; background: #2c2c2e; color: #fff; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.12); }
 .pw-card h3 { font: 700 26px var(--display); letter-spacing: -0.02em; }
@@ -711,3 +716,7 @@ code.pin { font-family: var(--mono); font-size: 12px; color: var(--label-2); wor
 .forgot summary { cursor: pointer; text-align: center; }
 .forgot code { display: block; margin: 8px 0; padding: 8px 10px; border-radius: 8px; background: var(--fill); color: var(--label); user-select: all; }
 .forgot p { margin: 8px 0; }
+
+.shot { margin: -8px 0 20px; }
+.shot img { display: block; width: 100%; border-radius: 12px; box-shadow: var(--card-shadow); }
+.shot figcaption { font-size: 12px; margin-top: 4px; text-align: right; }

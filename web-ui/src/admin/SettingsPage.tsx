@@ -3,6 +3,8 @@ import { Clock, Database, Globe, Info as InfoIcon, Lock, LogOut, Mail, Monitor, 
 import { api, fmtDuration, type Look } from '../api'
 import { AppearanceEditor } from './Appearance'
 import { NoticePicker } from './NoticePicker'
+import { CustomMarks } from './CustomMarks'
+import { setCustom, type CustomDef } from '../presets'
 import { getLang, locale, setLang, t, type Lang } from '../i18n'
 import '../settings.css'
 
@@ -16,6 +18,9 @@ type Cfg = {
   work_end: string
   quick_minutes: number
   default_notices: string[]
+  custom_notices: CustomDef[]
+  custom_ways: CustomDef[]
+  kiosk_pin_default: boolean
   wifi_ssid: string
   wifi_password: string
   wifi_show: boolean
@@ -86,10 +91,12 @@ export function SettingsPage({ onLogout, toast, info, onBrand }: { onLogout: () 
   const [city, setCity] = useState('')
   const [d, setD] = useState<Cfg | null>(null) // text fields being edited
   const [allowText, setAllowText] = useState('')
+  const [kpin, setKpin] = useState('')
   const fileRef = useRef<HTMLInputElement>(null)
 
   const apply = (c: Settings) => {
     if (cfg && (c.company !== cfg.company || c.logo !== cfg.logo)) onBrand()
+    setCustom(c.cfg)
     setCfg(c)
     setCompany(c.company ?? '')
     setCity(c.city ?? '')
@@ -357,6 +364,22 @@ export function SettingsPage({ onLogout, toast, info, onBrand }: { onLogout: () 
             <span className="muted mono">{location.origin}/display</span>
           </div>
         </Section>
+
+        {info?.pin && (
+          <Section title={t('Linux ve Windows ekranları')} foot={t('Ekran olacak bilgisayarda Roomcrow programıyla bu komutu çalıştırın: tarayıcıyı kiosk modunda açar, kapanırsa yeniden açar ve panelden ses, parlaklık, ekran görüntüsü, yeniden başlatma ve kiosktan çıkış komutlarını uygular. --autostart her oturum açılışında başlatır.')}>
+            {[
+              ['Windows', `roomcrow-windows-x64.exe --screen ${location.host} --pin ${info.pin} --autostart`],
+              ['Linux', `./roomcrow --screen ${location.host} --pin ${info.pin} --autostart`],
+            ].map(([os, cmd]) => (
+              <div className="row stack" key={os}>
+                <span>{os}</span>
+                <code className="pin" onClick={() => navigator.clipboard?.writeText(cmd).then(() => toast(t('Kopyalandı')))}>
+                  {cmd}
+                </code>
+              </div>
+            ))}
+          </Section>
+        )}
       </>
     ),
 
@@ -367,6 +390,22 @@ export function SettingsPage({ onLogout, toast, info, onBrand }: { onLogout: () 
             <span>{t('Kapı ekranındaki işlemler için yönetici şifresi iste')}</span>
             <input type="checkbox" className="switch" checked={cfg?.screen_lock ?? true} onChange={(e) => save({ screen_lock: e.target.checked })} />
           </label>
+        </Section>
+        <Section title={t('Kiosk PIN')} foot={t('Ekranlarda kiosktan çıkmak ve Android ayarlarını açmak için gerekir (sol üst köşeye 5 saniyede 7 dokunuş). Varsayılan PIN 1234; kurulumdan sonra değiştirin. Yeni PIN ekranlara birkaç saniyede ulaşır.')}>
+          <div className="row">
+            <span>{t('Durum')}</span>
+            <span className={c?.kiosk_pin_default ? 'danger-text' : 'ok-text'}>{c ? (c.kiosk_pin_default ? t('Varsayılan PIN (1234) kullanılıyor') : t('Özel PIN ayarlı')) : '—'}</span>
+          </div>
+          <form className="row" onSubmit={(e) => (e.preventDefault(), /^\d{4,12}$/.test(kpin) ? save({ kiosk_pin: kpin }).then(() => setKpin('')) : toast(t('PIN 4-12 rakam olmalı')))}>
+            <span>{t('Yeni PIN')}</span>
+            <input className="inline-input num" type="password" inputMode="numeric" autoComplete="new-password" maxLength={12} placeholder="4-12" value={kpin} onChange={(e) => setKpin(e.target.value.replace(/\D/g, ''))} />
+            <button className="btn small primary" disabled={!kpin}>{t('Kaydet')}</button>
+            {c && !c.kiosk_pin_default && (
+              <button type="button" className="btn small" onClick={() => save({ kiosk_pin: '' })}>
+                {t('Varsayılana dön')}
+              </button>
+            )}
+          </form>
         </Section>
         <Section title={t('Oturum')} foot={t('Süre dolunca yeniden giriş gerekir. Değişiklik yeni girişlerde geçerlidir.')}>
           {num('session_days', t('Oturum süresi'), t('gün (1–90)'))}
@@ -404,6 +443,12 @@ export function SettingsPage({ onLogout, toast, info, onBrand }: { onLogout: () 
         <Section title={t('Hızlı rezervasyon')}>{sel('quick_minutes', [15, 30, 45, 60, 90, 120].map((m) => [m, t('{m} dk', { m })] as [number, string]), t('Varsayılan süre'))}</Section>
         <Section title={t('Varsayılan duyurular')} foot={t('Tüm odalardaki toplantılarda kapıda gösterilir. Odaya özel duyuruları Odalar sayfasından verin.')}>
           {c && <NoticePicker value={c.default_notices} onChange={(v) => save({ default_notices: v })} />}
+        </Section>
+        <Section title={t('Özel duyurular')} foot={t('Hazır listede olmayan duyuruları (ör. “Bisiklet park etmeyin”) kendiniz ekleyin; ikon kütüphanesinden ikon seçin. Duyuru seçicilerde hazır olanların yanında görünür.')}>
+          {c && <CustomMarks tones value={c.custom_notices} onChange={(v) => save({ custom_notices: v }, true)} />}
+        </Section>
+        <Section title={t('Özel yön işaretleri')} foot={t('Hazır yön türlerine (Giriş, Tuvalet, Asansör…) ek yerler, ör. “Laboratuvar”, “Toplantı salonu B”. Odalar sayfasında yön işareti eklerken seçilir.')}>
+          {c && <CustomMarks value={c.custom_ways} onChange={(v) => save({ custom_ways: v }, true)} />}
         </Section>
         <h2 className="group-title">{t('Kapı ekranı görünümü')}</h2>
         {look && cfg && (

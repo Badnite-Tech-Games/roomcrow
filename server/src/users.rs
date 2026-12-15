@@ -77,7 +77,8 @@ fn required(m: &Method, path: &str) -> Option<Perm> {
             _ => Rooms,
         },
         "events" => Events,
-        "devices" => if read { Read } else { Screens },
+        // Screenshots show what is on the door, possibly a private meeting: screen managers only.
+        "devices" => if read && seg.get(2) != Some(&"screenshot") { Read } else { Screens },
         "pair" | "command" => Screens,
         "pending" | "schedule" => Read,
         _ => return None,

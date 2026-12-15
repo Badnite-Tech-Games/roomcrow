@@ -111,6 +111,15 @@ aarch64, Android .apk), v1.0.0.
 - **Schedule view:** all rooms on one day, click-to-book, daily/weekly repeats, floors.
 - **Android app** (`android/`): discovery, certificate pinning, full screen, PIN-guarded exit.
 
+## Built in 1.0
+
+Remote management for Android, Linux and Windows screens: screenshots (memory only, screens permission),
+restart app, reboot, volume, mute, brightness, exit kiosk. `roomcrow --screen <server> --pin <spki>` turns a PC
+into a managed screen: kiosk browser with its own profile, SPKI-pinned connection (pin required, no trust on first
+use), long-poll command channel (`/api/agent/poll`). Kiosk PIN set in the panel (default 1234, salted SHA-256 sent
+to screens). Custom notices and wayfinding signs with a curated Lucide icon library. Wi-Fi card moved to the side
+column. New adaptive launcher icon.
+
 ## Next (from what room-booking users complain about most)
 
 - **Calendar import by ICS URL** (Outlook, Google, any): fixes slow or missing syncs without a cloud service.

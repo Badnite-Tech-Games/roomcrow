@@ -1,3 +1,4 @@
+mod agent;
 mod api;
 mod audit;
 mod branding;
@@ -70,6 +71,16 @@ pub struct Args {
     /// Run it on the server machine; it needs access to the data folder, nothing else.
     #[arg(long, value_name = "USER", num_args = 0..=1, default_missing_value = "", conflicts_with_all = ["install", "uninstall"])]
     pub reset_password: Option<String>,
+    /// Run as a door SCREEN (Linux/Windows PC), not a server: open SERVER's door page in a kiosk browser and
+    /// take remote commands (reboot, volume, brightness, screenshot, restart, exit kiosk) from the panel
+    #[arg(long, value_name = "SERVER", conflicts_with_all = ["install", "uninstall", "reset_password"])]
+    pub screen: Option<String>,
+    /// With --screen: the server's certificate fingerprint (panel: Settings > Network). Needed on the first run.
+    #[arg(long, requires = "screen")]
+    pub pin: Option<String>,
+    /// With --screen: start the screen at every login (Scheduled Task on Windows, XDG autostart on Linux)
+    #[arg(long, requires = "screen")]
+    pub autostart: bool,
     /// Internal: started by the Windows service manager
     #[arg(long, hide = true)]
     pub service: bool,
@@ -111,6 +122,9 @@ fn main() -> anyhow::Result<()> {
         return r;
     }
     let args = Args::parse();
+    if let Some(server) = &args.screen {
+        return agent::main(server, args.pin.as_deref(), args.autostart);
+    }
     if args.install {
         return service::install(&args);
     }

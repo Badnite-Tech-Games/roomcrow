@@ -37,38 +37,21 @@ public class SettingsActivity extends Activity {
         Kiosk.lock(this);
     }
 
-    /** Settings (server, PIN, exit) are behind the PIN; the first visit makes the user choose one. */
+    /** Settings (server, exit) are behind the kiosk PIN set in the panel (default 1234). */
     private void gate() {
-        final String cur = Cfg.pinCode(this);
         final EditText e = new EditText(this);
         e.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_VARIATION_PASSWORD);
-        final AlertDialog.Builder bd = new AlertDialog.Builder(this).setView(e).setCancelable(false)
+        new AlertDialog.Builder(this).setView(e).setCancelable(false).setTitle("Enter kiosk PIN")
                 .setNegativeButton("Cancel", new DialogInterface.OnClickListener() {
                     @Override public void onClick(DialogInterface d, int w) { finish(); }
-                });
-        if (cur.isEmpty()) {
-            bd.setTitle("Choose a PIN (4-12 digits)").setPositiveButton("Save", new DialogInterface.OnClickListener() {
-                @Override public void onClick(DialogInterface d, int w) {
-                    String s = e.getText().toString();
-                    if (!s.matches("\\d{4,12}")) {
-                        Toast.makeText(SettingsActivity.this, "PIN must be 4-12 digits", Toast.LENGTH_SHORT).show();
-                        gate();
-                        return;
+                })
+                .setPositiveButton("OK", new DialogInterface.OnClickListener() {
+                    @Override public void onClick(DialogInterface d, int w) {
+                        if (Cfg.kioskPinOk(SettingsActivity.this, e.getText().toString())) { build(); return; }
+                        Toast.makeText(SettingsActivity.this, "Wrong PIN", Toast.LENGTH_SHORT).show();
+                        finish();
                     }
-                    Cfg.p(SettingsActivity.this).edit().putString("pincode", s).apply();
-                    build();
-                }
-            });
-        } else {
-            bd.setTitle("Enter PIN").setPositiveButton("OK", new DialogInterface.OnClickListener() {
-                @Override public void onClick(DialogInterface d, int w) {
-                    if (e.getText().toString().equals(cur)) { build(); return; }
-                    Toast.makeText(SettingsActivity.this, "Wrong PIN", Toast.LENGTH_SHORT).show();
-                    finish();
-                }
-            });
-        }
-        bd.show();
+                }).show();
     }
 
     private LinearLayout section(String title) {
@@ -131,24 +114,8 @@ public class SettingsActivity extends Activity {
         row(info, "IP address", ip.isEmpty() ? "Unknown" : ip);
 
         LinearLayout sec = section("SECURITY");
-        final EditText np = new EditText(this);
-        np.setHint("4-12 digits");
-        np.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_VARIATION_PASSWORD);
-        sec.addView(Ui.field(this, "New PIN", np), Ui.lp(this, 12));
-        Button save = Ui.button(this, "Change PIN", Ui.CARD);
-        sec.addView(save, Ui.lp(this, 14));
-        save.setOnClickListener(new View.OnClickListener() {
-            @Override public void onClick(View v) {
-                String s = np.getText().toString();
-                if (!s.matches("\\d{4,12}")) {
-                    Toast.makeText(SettingsActivity.this, "PIN must be 4-12 digits", Toast.LENGTH_SHORT).show();
-                    return;
-                }
-                Cfg.p(SettingsActivity.this).edit().putString("pincode", s).apply();
-                np.setText("");
-                Toast.makeText(SettingsActivity.this, "PIN changed", Toast.LENGTH_SHORT).show();
-            }
-        });
+        row(sec, "Kiosk PIN", Cfg.kioskPinIsDefault(this) ? "Default (1234)" : "Set in the panel");
+        sec.addView(Ui.text(this, "The PIN is managed in the Roomcrow panel: Settings > Security > Kiosk PIN. It reaches this screen when it is online.", 13, Ui.MUTED), Ui.lp(this, 12));
 
         final boolean owner = Kiosk.isOwner(this);
         LinearLayout kc = section("KIOSK LOCK");
@@ -233,7 +200,7 @@ public class SettingsActivity extends Activity {
                 .setNegativeButton("Cancel", null)
                 .setPositiveButton("Exit", new DialogInterface.OnClickListener() {
                     @Override public void onClick(DialogInterface d, int w) {
-                        if (!e.getText().toString().equals(Cfg.pinCode(SettingsActivity.this))) {
+                        if (!Cfg.kioskPinOk(SettingsActivity.this, e.getText().toString())) {
                             Toast.makeText(SettingsActivity.this, "Wrong PIN", Toast.LENGTH_SHORT).show();
                             return;
                         }

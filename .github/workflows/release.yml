@@ -61,14 +61,17 @@ jobs:
         run: |
           gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" \
             --title "Roomcrow ${GITHUB_REF_NAME#v}" --notes-file - <<'NOTES'
-          First public release.
+          Roomcrow 1.0: meeting-room door displays for your own network. No cloud, no licence keys, no per-screen fees.
 
-          - Door screens: free / soon / busy, countdown, day timeline, quick booking and end early at the door
-          - Admin panel: live previews, rooms and calendar, QR / code pairing, remote commands, announcements
-          - Status board for screen health and a 90-day audit log
-          - HTTPS and WSS by default with certificate pinning, private-network allowlist, rate limits
+          - Door screens: free / soon / busy, countdown, day timeline, quick booking and end early at the door,
+            speakers, agenda, notices (built-in and your own, with an icon library), wayfinding, classification markings, guest Wi-Fi card with QR
+          - Admin panel: live previews, schedule (day to year), rooms, users and roles, activity log, integrations
+            (ICS feeds, booking by e-mail, webhooks, API keys, CSV)
+          - Remote management of Android, Linux and Windows screens: screenshot, restart, reboot, volume, brightness, exit kiosk
+          - `roomcrow --screen <server> --pin <fingerprint>` turns any PC into a managed door screen
+          - Android app (`roomcrow-screen.apk`): discovery, certificate pinning, kiosk lock, kiosk PIN set from the panel (default 1234)
+          - HTTPS and WSS by default with certificate pinning, private-network allowlist, rate limits, Argon2 passwords
           - Windows service and hardened systemd unit: `roomcrow --install`
-          - Runs on old tablets (Android 7 WebView)
 
           Install: see the README. Verify downloads against SHA256SUMS.txt.
           NOTES

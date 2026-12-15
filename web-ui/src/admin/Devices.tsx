@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { Check, Megaphone, Moon, Plus, Power, RotateCw, Sun, SunMedium, Trash2, Volume2, X } from 'lucide-react'
+import { AppWindow, Camera, Check, LogOut, Megaphone, Moon, Plus, Power, RotateCw, Sun, SunMedium, Trash2, Volume2, X } from 'lucide-react'
 import { api, ApiError, fmtTime, type DeviceRow, type DisplayState, type Health, type Pending } from '../api'
 import { RoomScreen } from '../display/RoomScreen'
 import { t } from '../i18n'
@@ -187,13 +187,42 @@ function Inspector({ device, data, onClose }: { device: DeviceRow; data: Data; o
       .then(data.reload)
       .catch((e) => data.toast(e.message))
 
-  const actions: [string, React.ReactNode, string][] = [
-    ['reload', <RotateCw size={18} />, t('Yenile')],
-    ['sleep', <Moon size={18} />, t('Uyut')],
-    ['wake', <Sun size={18} />, t('Uyandır')],
-    ['clear_cache', <Trash2 size={18} />, t('Önbelleği temizle')],
-    ['reboot', <Power size={18} />, t('Yeniden başlat')],
+  // Native commands need the Android app or a `roomcrow --screen` agent; a bare browser can only reload and sleep.
+  const native = device.platform === 'android' || !!device.agent
+  // An agent stays reachable after "exit kiosk" closed the browser (and its socket): it can bring it back.
+  const reach = device.online || !!device.agent
+  const actions: [string, React.ReactNode, string, boolean][] = [
+    ['reload', <RotateCw size={18} />, t('Yenile'), true],
+    ['sleep', <Moon size={18} />, t('Uyut'), true],
+    ['wake', <Sun size={18} />, t('Uyandır'), true],
+    ['clear_cache', <Trash2 size={18} />, t('Önbelleği temizle'), true],
+    ['restart_app', <AppWindow size={18} />, t('Uygulamayı yeniden başlat'), native],
+    ['reboot', <Power size={18} />, t('Cihazı yeniden başlat'), native],
+    ['exit_kiosk', <LogOut size={18} />, t('Kiosktan çık'), native],
   ]
+  const [shot, setShot] = useState<{ url: string; at: number } | null>(null)
+  const [shooting, setShooting] = useState(false)
+  useEffect(() => () => void (shot && URL.revokeObjectURL(shot.url)), [shot])
+  /** Asks the screen for a screenshot, then polls for one newer than the request (up to 15 s). */
+  const screenshot = async () => {
+    setShooting(true)
+    // Compare server timestamps only (the admin's clock may differ): wait for one newer than the last.
+    const last = (r: Response | null) => Number(r?.ok ? r.headers.get('x-taken-at') ?? 0 : 0)
+    const before = last(await fetch(`/api/devices/${device.id}/screenshot`).catch(() => null))
+    if (await send(one, 'screenshot')) {
+      for (let i = 0; i < 15; i++) {
+        await new Promise((r) => setTimeout(r, 1000))
+        const r = await fetch(`/api/devices/${device.id}/screenshot`).catch(() => null)
+        const at = last(r)
+        if (r?.ok && at > before) {
+          setShot({ url: URL.createObjectURL(await r.blob()), at })
+          break
+        }
+        if (i === 14) data.toast(t('Ekran görüntüsü gelmedi'))
+      }
+    }
+    setShooting(false)
+  }
 
   return (
     <aside className="inspector">
@@ -253,19 +282,37 @@ function Inspector({ device, data, onClose }: { device: DeviceRow; data: Data; o
       </div>
 
       <div className="action-grid">
-        {actions.map(([cmd, icon, label]) => (
-          <button key={cmd} className="action" disabled={!device.online} onClick={() => send(one, cmd)}>
+        {actions.map(([cmd, icon, label, ok]) => (
+          <button key={cmd} className="action" disabled={!ok || !reach} title={ok ? undefined : t('Android uygulaması ya da roomcrow --screen gerekir')} onClick={() => send(one, cmd)}>
             {icon}
             <span>{label}</span>
           </button>
         ))}
+        <button className="action" disabled={!reach || !native || shooting} onClick={screenshot}>
+          <Camera size={18} />
+          <span>{shooting ? t('Bekleniyor…') : t('Ekran görüntüsü')}</span>
+        </button>
       </div>
+      {shot && (
+        <figure className="shot">
+          <a href={shot.url} target="_blank" rel="noopener noreferrer">
+            <img src={shot.url} alt={t('Ekran görüntüsü')} />
+          </a>
+          <figcaption className="muted">{fmtTime(shot.at)}</figcaption>
+        </figure>
+      )}
 
       <div className="group">
-        <Slider icon={<Volume2 size={16} />} label={t('Ses')} disabled={!device.online} onCommit={(v) => send(one, 'volume', v)} />
-        <Slider icon={<SunMedium size={16} />} label={t('Parlaklık')} disabled={!device.online} onCommit={(v) => send(one, 'brightness', v)} />
+        <Slider icon={<Volume2 size={16} />} label={t('Ses')} disabled={!reach || !native} onCommit={(v) => send(one, 'volume', v)} />
+        <Slider icon={<SunMedium size={16} />} label={t('Parlaklık')} disabled={!reach || !native} onCommit={(v) => send(one, 'brightness', v)} />
       </div>
-      <p className="group-foot">{t('Ses, parlaklık ve yeniden başlatma yalnızca Android ve Linux istemcilerde çalışır.')}</p>
+      <p className="group-foot">
+        {native
+          ? device.agent
+            ? t('Bu ekranı roomcrow --screen yönetiyor: ses, parlaklık, ekran görüntüsü, yeniden başlatma ve kiosktan çıkış çalışır.')
+            : t('Android uygulaması: ses, parlaklık, ekran görüntüsü ve kiosktan çıkış çalışır; cihazı yeniden başlatma cihaz sahibi (device owner) modu ister.')
+          : t('Bu ekran düz bir tarayıcı. Ses, parlaklık, ekran görüntüsü ve yeniden başlatma için Android uygulamasını ya da Linux/Windows’ta roomcrow --screen kullanın (Ayarlar > Ağ).')}
+      </p>
 
       <h3 className="group-title">{t('Duyuru')}</h3>
       <div className="group pad">

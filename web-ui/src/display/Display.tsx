@@ -6,6 +6,19 @@ import { RoomScreen } from './RoomScreen'
 
 const TOKEN_KEY = 'rc_device_token'
 const STATE_KEY = 'rc_last_state'
+const AGENT_KEY = 'rc_agent'
+
+// `roomcrow --screen` opens /display#agent=1&handoff=<one-time code>; the page swaps the code for the
+// screen's token (see Display). The fragment is dropped at once.
+const handoff = (() => {
+  const h = new URLSearchParams(location.hash.slice(1))
+  if (location.hash) history.replaceState(null, '', location.pathname)
+  if (h.get('agent') !== '1') return null
+  localStorage.setItem(AGENT_KEY, '1')
+  const c = h.get('handoff')
+  return c && /^[0-9a-f]{64}$/.test(c) ? c : null
+})()
+const byAgent = () => localStorage.getItem(AGENT_KEY) === '1'
 
 // Health report sent with every heartbeat; the panel's status board reads it.
 const startedAt = Date.now()
@@ -64,7 +77,7 @@ function health() {
 /** Native shells (Android WebView, Linux helper) may inject this bridge for hardware commands. */
 declare global {
   interface Window {
-    RoomcrowNative?: { command(json: string): void; platform?(): string; info?(): string }
+    RoomcrowNative?: { command(json: string): void; platform?(): string; info?(): string; kioskPin?(json: string): void }
   }
 }
 
@@ -115,9 +128,21 @@ export default function Display() {
     return () => clearInterval(t)
   }, [secs])
 
-  // First boot: get an identity from the server.
+  // Started by the agent: take its identity (a fresh one after re-pairing replaces the stored token).
   useEffect(() => {
-    if (token) return
+    if (!handoff) return
+    api<{ token: string }>('/api/display/handoff', { body: { code: handoff } })
+      .then((r) => {
+        if (localStorage.getItem(TOKEN_KEY) !== r.token) localStorage.removeItem(STATE_KEY)
+        localStorage.setItem(TOKEN_KEY, r.token)
+        setToken(r.token)
+      })
+      .catch(() => {})
+  }, [])
+
+  // First boot: get an identity from the server. Under the agent, the agent registers and reopens the page.
+  useEffect(() => {
+    if (token || byAgent()) return
     let retry: number
     const register = () =>
       api('/api/device/register', { body: { platform: window.RoomcrowNative?.platform?.() ?? 'web' } })
@@ -142,6 +167,9 @@ export default function Display() {
       skew.current = s.now * 1000 + 500 - Date.now()
       setNow(Date.now() + skew.current)
       setState(s)
+      // The Android app checks the kiosk PIN offline against this salted hash.
+      const kp = (s as { kiosk_pin?: unknown }).kiosk_pin
+      if (kp) window.RoomcrowNative?.kioskPin?.(JSON.stringify(kp))
       setLastSync(Date.now())
       localStorage.setItem(STATE_KEY, JSON.stringify(s))
     } catch (e) {
@@ -164,8 +192,13 @@ export default function Display() {
         return setSleeping(true)
       case 'wake':
         return setSleeping(false)
+      case 'restart_app':
+        // The Android app restarts itself; a plain browser reloads; an agent restarts the browser.
+        if (window.RoomcrowNative) return window.RoomcrowNative.command(JSON.stringify(m))
+        if (!byAgent()) location.reload()
+        return
       default:
-        // brightness, volume, mute, reboot need the native shell.
+        // brightness, volume, mute, reboot, screenshot, exit_kiosk need the native shell (or the agent).
         window.RoomcrowNative?.command(JSON.stringify(m))
     }
   }, [])
@@ -295,6 +328,7 @@ export default function Display() {
               <dt>{t('Bağlantı')}</dt>
               <dd>{online ? t('Çevrimiçi') : t('Çevrimdışı')}</dd>
             </dl>
+            {byAgent() && token && <KioskExit token={token} />}
             <div className="secret-actions">
               <button onClick={() => location.reload()}>{t('Yenile')}</button>
               <button className="primary" onClick={() => setSecret(false)}>
@@ -305,6 +339,23 @@ export default function Display() {
         </div>
       )}
     </div>
+  )
+}
+
+/** Browser screens run by the agent: the kiosk PIN closes the browser (the agent keeps the screen managed). */
+function KioskExit({ token }: { token: string }) {
+  const [pin, setPin] = useState('')
+  const [msg, setMsg] = useState('')
+  const go = () =>
+    api<{ agent: boolean }>('/api/display/kiosk_exit', { token, body: { pin } })
+      .then((r) => setMsg(r.agent ? t('Tarayıcı kapanıyor…') : t('Ekran ajanı bağlı değil; tarayıcı kapatılamadı.')))
+      .catch((e) => (setMsg(e instanceof Error ? e.message : t('İşlem başarısız')), setPin('')))
+  return (
+    <form className="secret-exit" onSubmit={(e) => (e.preventDefault(), pin && go())}>
+      <input type="password" inputMode="numeric" autoComplete="off" maxLength={12} placeholder={t('Kiosk PIN')} value={pin} onChange={(e) => setPin(e.currentTarget.value.replace(/\D/g, ''))} />
+      <button type="submit" disabled={!pin}>{t('Kiosktan çık')}</button>
+      {msg && <span>{msg}</span>}
+    </form>
   )
 }
 

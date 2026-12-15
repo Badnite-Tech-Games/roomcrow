@@ -19,7 +19,9 @@ Setup/Settings use a small dark palette in `Ui.java`; Settings shows app/Android
 
 ## Settings / exit
 
-Tap 7 times quickly in the top-left corner of the screen to open Settings: change server, change PIN, **Exit kiosk**. The PIN guards all of Settings and is chosen on first use.
+Tap 7 times quickly in the top-left corner of the screen to open Settings: change server, **Exit kiosk**. The kiosk PIN guards all of Settings. It is set in the panel (Settings > Security > Kiosk PIN, default `1234`), sent to the app as a salted hash and checked offline.
+
+Remote commands from the panel: screenshot, restart app, exit kiosk, volume, mute, brightness; reboot only as Device Owner.
 
 ## Build
 
@@ -29,10 +31,10 @@ Needs the Android SDK (build-tools 34.0.0, platform android-34) and a JDK 21; no
 powershell -File build.ps1
 ```
 
-Output: `out/roomcrow-screen.apk`. Signing uses `ROOMCROW_KEYSTORE` / `ROOMCROW_KS_PASS` (optional `ROOMCROW_KS_ALIAS`) if set, otherwise a local `roomcrow-release.jks` is created (password in `.keystore-pass`, both git-ignored). Keep that keystore: updates must be signed with the same key. Icons are generated once by `tools/make_icons.py` (Pillow).
+Output: `out/roomcrow-screen.apk`. Signing uses `ROOMCROW_KEYSTORE` / `ROOMCROW_KS_PASS` (optional `ROOMCROW_KS_ALIAS`) if set, otherwise a local `roomcrow-release.jks` is created (password in `.keystore-pass`, both git-ignored). Keep that keystore: updates must be signed with the same key. Launcher icons (adaptive + legacy) come from the brand mark `assets/roomcrow.svg`; see `tools/make_icons.py`.
 
 ## Kiosk lock / Kiosk kilidi
 
-EN: After the first pairing the app locks itself with lock task (`startLockTask`). Without Device Owner, Android shows an "App is pinned" prompt once and the user can leave with back+recents. With Device Owner the lock is full: no system bars, no keyguard, this app is the persistent Home. Make it owner on a freshly reset device with no accounts: `adb shell dpm set-device-owner tech.badnite.roomcrow/.AdminReceiver` (Android Enterprise QR provisioning also works). Only way out: 7 taps top-left, PIN, Settings > Exit. Settings has a Kiosk lock card (toggle, status, **Remove device-owner lock**). To release by hand: `adb shell dpm remove-active-admin tech.badnite.roomcrow/.AdminReceiver`.
+EN: After the first pairing the app locks itself with lock task (`startLockTask`). Without Device Owner, Android shows an "App is pinned" prompt once and the user can leave with back+recents. With Device Owner the lock is full: no system bars, no keyguard, this app is the persistent Home. Make it owner on a freshly reset device with no accounts: `adb shell dpm set-device-owner tech.badnite.roomcrow/.AdminReceiver` (Android Enterprise QR provisioning also works). Only way out: 7 taps top-left, kiosk PIN, Settings > Exit kiosk (or *Exit kiosk* in the panel). Settings has a Kiosk lock card (toggle, status, **Remove device-owner lock**). To release by hand: `adb shell dpm remove-active-admin tech.badnite.roomcrow/.AdminReceiver`.
 
-TR: Ilk eslestirmeden sonra uygulama kendini kilitler. Device Owner yoksa Android bir kez "uygulama sabitlendi" uyarisi verir, geri+son uygulamalar ile cikilabilir. Device Owner ile kilit tamdir (sistem cubuklari, kilit ekrani yok, ana ekran bu uygulama). Hesapsiz, yeni sifirlanmis cihazda: `adb shell dpm set-device-owner tech.badnite.roomcrow/.AdminReceiver`. Cikis: sol ustte 7 dokunus, PIN, Ayarlar > Exit. Ayarlar'da "Remove device-owner lock" ile kilit kaldirilir; elle: `adb shell dpm remove-active-admin tech.badnite.roomcrow/.AdminReceiver`.
+TR: Ilk eslestirmeden sonra uygulama kendini kilitler. Device Owner yoksa Android bir kez "uygulama sabitlendi" uyarisi verir, geri+son uygulamalar ile cikilabilir. Device Owner ile kilit tamdir (sistem cubuklari, kilit ekrani yok, ana ekran bu uygulama). Hesapsiz, yeni sifirlanmis cihazda: `adb shell dpm set-device-owner tech.badnite.roomcrow/.AdminReceiver`. Cikis: sol ustte 7 dokunus, kiosk PIN (panelden ayarlanir, varsayilan 1234), Ayarlar > Exit kiosk (ya da panelde Kiosktan cik). Ayarlar'da "Remove device-owner lock" ile kilit kaldirilir; elle: `adb shell dpm remove-active-admin tech.badnite.roomcrow/.AdminReceiver`.

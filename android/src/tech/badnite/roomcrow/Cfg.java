@@ -38,8 +38,35 @@ final class Cfg {
         p(c).edit().putString("pin", pin).apply();
     }
 
-    static String pinCode(Context c) {
-        return p(c).getString("pincode", "");
+    /** Kiosk PIN as set in the panel (Settings > Security), stored as salt + SHA-256; 1234 until the server sends one. */
+    static final String DEFAULT_KIOSK_PIN = "1234";
+
+    static void setKioskPin(Context c, String salt, String hash, boolean isDefault) {
+        p(c).edit().putString("kp_salt", salt).putString("kp_hash", hash).putBoolean("kp_default", isDefault).remove("pincode").apply();
+    }
+
+    static boolean kioskPinOk(Context c, String pin) {
+        String salt = p(c).getString("kp_salt", ""), hash = p(c).getString("kp_hash", "");
+        if (pin == null || pin.isEmpty()) return false;
+        if (hash.isEmpty()) return DEFAULT_KIOSK_PIN.equals(pin);
+        return MessageDigestHex.sha256(salt + ":" + pin).equals(hash);
+    }
+
+    static boolean kioskPinIsDefault(Context c) {
+        return p(c).getString("kp_hash", "").isEmpty() || p(c).getBoolean("kp_default", true);
+    }
+
+    static final class MessageDigestHex {
+        static String sha256(String s) {
+            try {
+                byte[] d = java.security.MessageDigest.getInstance("SHA-256").digest(s.getBytes("UTF-8"));
+                StringBuilder b = new StringBuilder();
+                for (byte x : d) b.append(String.format("%02x", x));
+                return b.toString();
+            } catch (Exception e) {
+                return "";
+            }
+        }
     }
 
     static void save(Context c, String host, int port, boolean tls, String pin, String path) {

@@ -156,6 +156,8 @@ export type DeviceRow = {
   errors_24h: number
   rtt_ms: number | null
   online: boolean
+  /** A `roomcrow --screen` agent (Linux/Windows) is attached and takes native commands. */
+  agent?: boolean
 }
 export type Weather = { temp: number; code: number; day: boolean; city: string }
 export type Branding = { company: string | null; logo: number | null; logo_mono: boolean; display_lang?: 'tr' | 'en'; weather: Weather | null }

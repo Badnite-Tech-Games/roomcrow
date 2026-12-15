@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { X } from 'lucide-react'
 import { getLang, t } from '../i18n'
-import { CLASS_STYLE, classDef, classesFor, ICONS, NOTICES, parseNotice, WAY_DIRS, WAY_KINDS, type WayPoint } from '../presets'
+import { allNotices, allWays, CLASS_STYLE, classDef, classesFor, ICONS, parseNotice, WAY_DIRS, type WayPoint } from '../presets'
 import '../notices.css'
 
 /** One-click notice chips; timed ones (catering, break...) get a time picker once selected. */
@@ -16,7 +16,7 @@ export function NoticePicker({ value, onChange, max = 10 }: { value: string[]; o
   return (
     <div className="np">
       <div className="np-grid">
-        {NOTICES.map((n) => {
+        {allNotices().map((n) => {
           const Icon = ICONS[n.icon]
           const on = !!has(n.key)
           return (
@@ -30,7 +30,7 @@ export function NoticePicker({ value, onChange, max = 10 }: { value: string[]; o
         <div className="np-times">
           {value.map((v, i) => {
             const { key, param } = parseNotice(v)
-            const d = NOTICES.find((n) => n.key === key)
+            const d = allNotices().find((n) => n.key === key)
             if (!d?.param) return null
             return (
               <label key={key} className="np-time">
@@ -74,12 +74,13 @@ export function ClassSelect({ value, onChange }: { value: string; onChange: (v: 
 /** Wayfinding: pick a destination kind, then an arrow; max 6 signs. */
 export function WayEditor({ value, onChange }: { value: WayPoint[]; onChange: (v: WayPoint[]) => void }) {
   const lang = getLang()
-  const [kind, setKind] = useState(WAY_KINDS[0].key)
+  const ways = allWays()
+  const [kind, setKind] = useState(ways[0].key)
   return (
     <div className="np">
       <div className="np-ways">
         {value.map((w, i) => {
-          const k = WAY_KINDS.find((x) => x.key === w.k)
+          const k = ways.find((x) => x.key === w.k)
           const Icon = k && ICONS[k.icon]
           const D = WAY_DIRS.find((x) => x.key === w.a)?.icon
           return (
@@ -95,7 +96,7 @@ export function WayEditor({ value, onChange }: { value: WayPoint[]; onChange: (v
       {value.length < 6 && (
         <div className="np-add">
           <select className="popup" value={kind} onChange={(e) => setKind(e.target.value)}>
-            {WAY_KINDS.map((k) => (
+            {ways.map((k) => (
               <option key={k.key} value={k.key}>
                 {k[lang]}
               </option>

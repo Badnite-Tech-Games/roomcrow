@@ -301,7 +301,7 @@ async fn refresh_weather(st: &Shared) {
 /// Accepted keys of PUT /api/settings besides company, city, logo_mono, display_lang, screen_lock.
 const EXTRA: &[&str] = &[
     "tz", "date_fmt", "time_fmt", "week_start", "wifi_ssid", "wifi_password", "wifi_show", "default_notices", "quick_minutes",
-    "work_start", "work_end", "audit_keep_days", "events_keep_days", "session_days", "listen_addr", "allow_nets",
+    "custom_notices", "custom_ways", "kiosk_pin", "work_start", "work_end", "audit_keep_days", "events_keep_days", "session_days", "listen_addr", "allow_nets",
 ];
 
 async fn text_or(db: &SqlitePool, key: &str, default: &str) -> Result<String, sqlx::Error> {
@@ -322,6 +322,33 @@ pub async fn audit_keep_days(db: &SqlitePool) -> i64 {
 
 pub async fn events_keep_days(db: &SqlitePool) -> i64 {
     int_or(db, "events_keep_days", 0).await.unwrap_or(0)
+}
+
+/// PIN that unlocks the kiosk exit on screens (Android settings, browser screens' exit). Default until changed in the panel.
+pub const DEFAULT_KIOSK_PIN: &str = "1234";
+
+/// "salt:sha256hex(salt:pin)" for a 4-12 digit PIN; empty input resets to the default.
+/// shortcut: a short PIN hash is brute-forceable by anyone holding a paired screen's state; the PIN only guards
+/// physical access to the kiosk exit, not data. Use a slow KDF if it ever guards more.
+fn kiosk_pin_hash(pin: &str) -> R<String> {
+    if pin.is_empty() {
+        return Ok(String::new());
+    }
+    if !(4..=12).contains(&pin.len()) || !pin.bytes().all(|b| b.is_ascii_digit()) {
+        return Err(bad("PIN 4-12 rakam olmalı"));
+    }
+    let salt = hex::encode(rand::random::<[u8; 8]>());
+    Ok(format!("{salt}:{}", crate::db::sha256(&format!("{salt}:{pin}"))))
+}
+
+/// What screens need to check the kiosk PIN offline: { salt, hash, default }.
+pub async fn kiosk_pin(db: &SqlitePool) -> R<Value> {
+    let stored = get(db, "kiosk_pin").await?.filter(|s| s.contains(':'));
+    let (salt, hash) = match &stored {
+        Some(s) => s.split_once(':').map(|(a, b)| (a.to_string(), b.to_string())).unwrap_or_default(),
+        None => ("default".to_string(), crate::db::sha256(&format!("default:{DEFAULT_KIOSK_PIN}"))),
+    };
+    Ok(json!({ "salt": salt, "hash": hash, "default": stored.is_none() }))
 }
 
 /// Guest Wi-Fi for the door screens; None unless shown on doors and an SSID exists.
@@ -348,6 +375,8 @@ async fn cfg_public(db: &SqlitePool) -> R<Value> {
         "work_end": text_or(db, "work_end", "20:00").await?,
         "quick_minutes": int_or(db, "quick_minutes", 30).await?,
         "default_notices": json_list(get(db, "default_notices").await?),
+        "custom_notices": json_list(get(db, "custom_notices").await?),
+        "custom_ways": json_list(get(db, "custom_ways").await?),
     }))
 }
 
@@ -362,6 +391,7 @@ async fn cfg_all(db: &SqlitePool) -> R<Value> {
     v["session_days"] = json!(session_days(db).await?);
     v["listen_addr"] = json!(text_or(db, "listen_addr", "").await?);
     v["allow_nets"] = json_list(get(db, "allow_nets").await?);
+    v["kiosk_pin_default"] = json!(get(db, "kiosk_pin").await?.is_none());
     Ok(v)
 }
 
@@ -412,6 +442,11 @@ async fn put_extra(a: &Admin, st: &Shared, m: serde_json::Map<String, Value>) ->
                 let list: Vec<String> = serde_json::from_value(v.clone()).map_err(|_| bad("geçersiz duyuru"))?;
                 crate::presets::notices(&list)?.unwrap_or_default()
             }
+            "custom_notices" | "custom_ways" => {
+                let list: Vec<crate::presets::CustomDef> = serde_json::from_value(v.clone()).map_err(|_| bad("geçersiz özel kayıt"))?;
+                crate::presets::custom_defs(&list, k == "custom_notices")?.unwrap_or_default()
+            }
+            "kiosk_pin" => kiosk_pin_hash(&text(v, 12)?)?,
             "quick_minutes" => {
                 let n = int_in(v, 15, 120)?;
                 one_of(&json!(n), &["15", "30", "45", "60", "90", "120"])?

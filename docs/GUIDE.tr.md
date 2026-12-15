@@ -109,20 +109,50 @@ Girdikten sonra şifreyi hemen değiştirin (sol alttaki anahtar simgesi).
 
 ![Ekranlar](screenshots/tr/panel-screens.jpg)
 
-Bir ekrana tıklayınca sistemini (Android/Linux/Windows sürümü, uygulama sürümü, model, IP adresi, pil,
-gecikme, açık kalma süresi) görür ve uzaktan yönetirsiniz: yeniden adlandırma, başka odaya taşıma, yenileme,
-önbellek temizleme, uyku, uyandırma, duyuru gönderme ya da silme. Silinen ekranın oturumu hemen kapanır.
+### Linux ve Windows bilgisayarları ekran yapmak
 
-**Linux ya da Raspberry Pi ekranları** (Cage altında Chromium):
+Chromium, Google Chrome ya da Microsoft Edge olan her bilgisayar yönetilen bir kapı ekranı olabilir. Roomcrow
+programını (sunucuyla aynı dosya) oraya kopyalayın ve ekranda oturum açmış kullanıcıyla çalıştırın:
 
 ```sh
-cage -- chromium --kiosk --noerrdialogs --disable-session-crashed-bubble \
-  --ignore-certificate-errors-spki-list=<PARMAK_IZI> https://<sunucu>:8787/display
+roomcrow --screen <sunucu> --pin <PARMAK_IZI> --autostart                     # Linux
+roomcrow-windows-x64.exe --screen <sunucu> --pin <PARMAK_IZI> --autostart     # Windows
 ```
 
-Parmak izi **Ayarlar > Hakkında** altındadır. **Windows ekranları:** Microsoft Edge'i kiosk modunda
-(`msedge --kiosk https://<sunucu>:8787/display --edge-kiosk-type=fullscreen`) ya da Windows
-*Atanmış erişim* ile kullanın.
+Sunucunuz ve parmak izinizle hazır satır **Ayarlar > Ağ > Linux ve Windows ekranları** altındadır (tıklayınca
+kopyalanır). Yaptıkları:
+
+- `https://<sunucu>:8787/display` adresini kendi tarayıcı profiliyle, tam ekran kiosk modunda açar;
+- **yalnız** verdiğiniz parmak izine sahip sertifikaya güvenir (uyarı çıkmaz, başka sertifika kabul edilmez);
+  parmak izi ilk çalıştırmada zorunludur, böylece ağda kendini sunucu gibi gösteren biri ekranı ele geçiremez;
+- tarayıcı kapanır ya da çökerse yeniden açar;
+- panel komutlarını uygular (aşağıda); `--autostart` oturum açılışında başlatır (Windows'ta Zamanlanmış Görev,
+  Linux masaüstünde XDG autostart).
+
+Masaüstü olmayan Linux: `cage` ve Chromium kurun; `roomcrow --screen` tarayıcıyı Cage içinde açar. Kiosk
+kullanıcısının systemd hizmetinden ya da konsol otomatik girişinden çalıştırın. Kendi ayarları
+`%LOCALAPPDATA%\Roomcrow\screen` (Windows) ya da `~/.local/share/roomcrow-screen` altındadır.
+
+**Düz tarayıcı** (uygulama ya da `--screen` olmadan) da çalışır: `https://<sunucu>:8787/display` adresini açın.
+Uzaktan yalnız yenilenebilir, uyutulup uyandırılabilir.
+
+### Uzaktan yönetim
+
+Bir ekrana tıklayınca sistemini (Android/Linux/Windows sürümü, uygulama sürümü, model, IP adresi, pil,
+gecikme, açık kalma süresi) görür ve yönetirsiniz:
+
+| İşlem | Android uygulaması | `--screen` (Linux/Windows) | Düz tarayıcı |
+|---|---|---|---|
+| Yeniden adlandırma, odaya taşıma, duyuru, eşleştirmeyi kaldırma | var | var | var |
+| Yenile, önbelleği temizle, uyut, uyandır | var | var | var |
+| **Ekran görüntüsü** (panelde gösterilir) | var | var (Linux: `grim` ya da ImageMagick `import`) | yok |
+| **Uygulamayı yeniden başlat** | var | tarayıcıyı yeniden açar | sayfayı yeniler |
+| **Cihazı yeniden başlat** | yalnız cihaz sahibi modunda | var (Linux: `systemctl reboot` izni gerekir) | yok |
+| Ses, sessiz, parlaklık | var | var (Linux: `wpctl`/`pactl`/`amixer`, `brightnessctl`/`ddcutil`; Windows: parlaklık yalnız dahili ekranda) | yok |
+| **Kiosktan çık** | var | *Uygulamayı yeniden başlat*a kadar tarayıcıyı kapatır | yok |
+
+Ekran görüntüleri yalnız sunucu belleğinde tutulur (her ekran için en yenisi) ve *ekranlar* yetkisi ister.
+Her komut etkinlik kaydına yazılır. Silinen ekranın oturumu hemen kapanır.
 
 ## 5. Ekranı kiosk moduna kilitleme
 
@@ -131,9 +161,20 @@ Parmak izi **Ayarlar > Hakkında** altındadır. **Windows ekranları:** Microso
   uygulamayı, hesapsız ve yeni sıfırlanmış bir cihazda *cihaz sahibi* yapın:
   `adb shell dpm set-device-owner tech.badnite.roomcrow/.AdminReceiver`. Bundan sonra sistem çubukları,
   kilit ekranı ve gizli çıkış dışında çıkış yolu kalmaz.
-- **Gizli çıkış:** sol üst köşeye **5 saniye içinde 7 kez** dokunun, PIN'i girin (ilk kullanımda siz
-  seçersiniz), sonra *Ayarlar > Çıkış*. Ayarlarda *cihaz sahibi kilidini kaldır* seçeneği de vardır. Elle:
-  `adb shell dpm remove-active-admin tech.badnite.roomcrow/.AdminReceiver`.
+- **Kiosk PIN'i:** tüm ekranlar için tek PIN, panelde **Ayarlar > Güvenlik > Kiosk PIN** altında ayarlanır.
+  **Varsayılan PIN `1234`'tür; kurulumdan hemen sonra değiştirin.** Varsayılan kullanıldıkça panel uyarır. Yeni
+  PIN çevrimiçi ekranlara saniyeler içinde ulaşır; Android PIN'i çevrimdışı da doğrular (ekranın aldığı son
+  PIN geçerlidir).
+- **Android'de kiosktan çıkış:** ekranın sol üst köşesine **5 saniye içinde 7 kez** dokunun, kiosk PIN'ini
+  girin, sonra *Ayarlar > Exit kiosk*. Ayarlarda *Remove device-owner lock* (cihaz sahibi kilidini kaldır) da
+  vardır. Elle: `adb shell dpm remove-active-admin tech.badnite.roomcrow/.AdminReceiver`.
+- **`--screen` bilgisayarda kiosktan çıkış:** sol üst köşeye aynı 7 dokunuş (ya da tıklama) ekran bilgisini
+  açar; kiosk PIN'ini girip *Kiosktan çık*'a basın: tarayıcı kapanır, masaüstü serbest kalır. Paneldeki
+  *Uygulamayı yeniden başlat* geri getirir. Beş dakikada beş yanlış PIN alanı bir süre kilitler.
+- **Panelden:** ekran sayfasındaki *Kiosktan çık* aynısını uzaktan, PIN'siz yapar (*ekranlar* yetkisi ister,
+  kaydedilir).
+- **Düz tarayıcı kioskları** (Edge `--kiosk`, Cage içinde Chromium) tarayıcının ya da sistemin kendi yoluyla
+  kapatılır (Alt+F4, Ctrl+Alt+Del); `roomcrow --screen` tercih edin.
 - **Ekrandan yapılan işlemler** (rezervasyon, toplantıyı erken bitirme) yönetici parolası isteyebilir:
   **Ayarlar > Güvenlik > Ekrandan işlem için yönetici parolası iste**.
 
@@ -179,6 +220,15 @@ Bir toplantıyı açıp şunları ayarlayın:
   NATO ve şirket içi işaretler ikisinde de vardır. Gizlilik dereceli ya da *özel* toplantı başlığını ve
   düzenleyenini kapıda gizler.
 - **Program:** durumun yanında gösterilen isteğe bağlı zaman çizelgesi.
+
+**Kendi duyuru ve yön işaretleriniz.** Hazır listede olmayanları (*Bisiklet park etmeyin*, *Laboratuvar*,
+*B salonu*) **Ayarlar > Kapı ekranları > Özel duyurular / Özel yön işaretleri** altında ekleyin: ikon
+kütüphanesinden ikon seçin (İngilizce adla arayın: phone, car, coffee…), metni Türkçe ve/veya İngilizce yazın,
+duyurular için renk seçin (bilgi, olumlu, uyarı, yasak, nötr). Sonra tüm duyuru seçicilerde ve odanın yön
+işareti düzenleyicisinde görünürler. Silineni kapılardan da kalkar.
+
+**Misafir Wi-Fi** kapı ekranının yan sütununda (geri sayımın altında) QR kodlu bir kart olarak görünür; diğer
+duyurular derli toplu tek satırda kalır.
 
 ### Kapı ekranı görünümü
 
@@ -235,13 +285,14 @@ Giden bağlantılar loopback ve link-local adreslere gidemez; özel ağ adresler
 ![Ayarlar](screenshots/tr/panel-settings-network.jpg)
 
 - **Genel:** dil, şirket adı ve logo, saat dilimi, tarih ve saat biçimi, hafta başlangıcı, hava durumu şehri.
-- **Ağ:** **dinleme adresi** (sunucunun hangi IP/arayüzden bağlantı kabul edeceği), izinli istemci ağları,
+- **Ağ:** Linux ve Windows ekranlar için komut satırı, **dinleme adresi** (sunucunun hangi IP/arayüzden bağlantı kabul edeceği), izinli istemci ağları,
   HTTPS durumu ve ekran adresi. Değişiklik hizmet yeniden başlayınca uygulanır; seçilen adres bağlanamazsa
   sunucu varsayılana döner, böylece kendinizi dışarıda bırakmazsınız.
-- **Güvenlik:** kapı ekranında yönetici parolası isteme, oturum süresi (giriş denemeleri adres başına
+- **Güvenlik:** kiosk PIN'i (varsayılan `1234`), kapı ekranında yönetici parolası isteme, oturum süresi (giriş denemeleri adres başına
   sınırlanır).
 - **Misafir Wi-Fi:** ağ adı ve parola, isteğe bağlı olarak kapı ekranlarında gösterilir.
-- **Kapı ekranları:** varsayılanlar (dil, duyurular, hızlı rezervasyon süresi, çalışma saatleri).
+- **Kapı ekranları:** varsayılanlar (dil, duyurular, hızlı rezervasyon süresi, çalışma saatleri), özel duyurular
+  ve yön işaretleri.
 - **Bildirim / e-posta:** Entegrasyonlar sayfasına yönlendirir.
 - **Veri:** yedek indirme, kayıt ve eski toplantıların saklama süresi.
 - **Hakkında:** sürüm, veri klasörü, çalışma süresi, veritabanı boyutu, TLS parmak izi.
@@ -262,6 +313,10 @@ Giden bağlantılar loopback ve link-local adreslere gidemez; özel ağ adresler
 | Ekran *Sunucuya ulaşılamıyor* diyor | Sunucu çalışıyor mu? Ekranla sunucu arasında 8787 açık mı? Uygulama 5 saniyede bir dener |
 | Ekran listede yok | Sunucunun izin verdiği bir ağda olmalı (Ayarlar > Ağ); adresi elle deneyin |
 | Android uygulaması *Uygulama sabitlendi* diyor | Cihaz sahibi olmadan normaldir; bkz. [kiosk kilidi](#5-ekranı-kiosk-moduna-kilitleme) |
-| Çentik ya da kamera deliği yazıyı kapatıyor | Uygulamayı güncelleyin (0.3.1 ve üzeri), ekranı yenileyin |
+| Çentik ya da kamera deliği yazıyı kapatıyor | Uygulamayı güncelleyin, ekranı yenileyin |
+| Kiosk PIN'ini unuttunuz | Panelden yenisini verin (Ayarlar > Güvenlik); çevrimiçi ekranlar hemen alır |
+| Ekran görüntüsü / yeniden başlatma düğmeleri gri | Ekran düz tarayıcı: Android uygulamasını ya da `roomcrow --screen` kullanın |
+| `--screen` sertifika uyuşmuyor diyor | Parmak izi yanlış ya da o adreste başka makine yanıt veriyor; satırı Ayarlar > Ağ'dan yeniden kopyalayın |
+| `--screen` Linux'ta yeniden başlatmıyor | Kullanıcıya `systemctl reboot` (polkit) ya da `sudo -n /sbin/reboot` izni verin |
 | Panelden dışarıda kaldınız | Sunucuda `roomcrow --reset-password` |
 | Sunucu seçilen adreste başlamıyor | Varsayılana döner; günlükte *server.bind_fallback* kaydına bakın |

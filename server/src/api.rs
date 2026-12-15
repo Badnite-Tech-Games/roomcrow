@@ -71,6 +71,12 @@ pub fn router(st: Shared) -> Router {
         .route("/api/display/state", get(display_state_h))
         .route("/api/display/book", post(display_book))
         .route("/api/display/end", post(display_end))
+        .route("/api/display/screenshot", post(display_screenshot).layer(axum::extract::DefaultBodyLimit::max(SHOT_MAX)))
+        .route("/api/display/kiosk_exit", post(display_kiosk_exit))
+        .route("/api/agent/poll", get(agent_poll))
+        .route("/api/agent/handoff", post(agent_handoff))
+        .route("/api/display/handoff", post(display_handoff))
+        .route("/api/devices/{id}/screenshot", get(device_screenshot))
         .route("/api/settings", get(branding::settings_get).put(branding::settings_put))
         .route("/api/system/network", get(crate::system::network))
         .route("/api/system/info", get(crate::system::info))
@@ -707,6 +713,9 @@ struct DeviceRow {
     online: bool,
     #[sqlx(skip)]
     rtt_ms: Option<u32>,
+    /// A `roomcrow --screen` agent is polling for this screen (Linux/Windows native commands).
+    #[sqlx(skip)]
+    agent: bool,
 }
 
 async fn devices(_: Admin, State(st): State<Shared>) -> R<Json<Vec<DeviceRow>>> {
@@ -723,6 +732,7 @@ async fn devices(_: Admin, State(st): State<Shared>) -> R<Json<Vec<DeviceRow>>> 
     for d in &mut rows {
         d.online = st.hub.online(&d.id);
         d.rtt_ms = rtt.get(&d.id).copied();
+        d.agent = st.hub.agent_online(&d.id);
     }
     Ok(Json(rows))
 }
@@ -764,6 +774,7 @@ async fn device_delete(a: Admin, State(st): State<Shared>, Path(id): Path<String
     a.log(&st, "device.unpair", Some(&id), json!({ "name": name })).await;
     st.hub.send(&id, &json!({ "t": "unpaired" }));
     st.hub.kick(&id);
+    st.hub.agent_forget(&id);
     st.hub.changed();
     Ok(Json(json!({ "ok": true })))
 }
@@ -900,8 +911,12 @@ struct CommandReq {
     arg: Option<Value>,
 }
 
-const COMMANDS: &[&str] =
-    &["reload", "clear_cache", "brightness", "volume", "mute", "sleep", "wake", "reboot", "override", "clear_override"];
+const COMMANDS: &[&str] = &[
+    "reload", "clear_cache", "brightness", "volume", "mute", "sleep", "wake", "reboot", "override", "clear_override",
+    "screenshot", "restart_app", "exit_kiosk",
+];
+/// Handled by the native side: the Android app (through the page) or a `--screen` agent.
+const NATIVE: &[&str] = &["brightness", "volume", "mute", "reboot", "screenshot", "restart_app", "exit_kiosk"];
 
 async fn command(a: Admin, State(st): State<Shared>, Json(r): Json<CommandReq>) -> R<Json<Value>> {
     if !COMMANDS.contains(&r.cmd.as_str()) {
@@ -923,6 +938,12 @@ async fn command(a: Admin, State(st): State<Shared>, Json(r): Json<CommandReq>) 
         "clear_override" => Some(None),
         _ => None,
     };
+    if r.cmd == "screenshot" {
+        let mut asked = st.hub.shot_asked.lock().unwrap();
+        for id in &ids {
+            asked.insert(id.clone(), now());
+        }
+    }
     let mut delivered = 0;
     for id in &ids {
         let msg = match &ov {
@@ -932,7 +953,8 @@ async fn command(a: Admin, State(st): State<Shared>, Json(r): Json<CommandReq>) 
             }
             None => json!({ "t": "cmd", "cmd": r.cmd, "arg": r.arg }),
         };
-        delivered += st.hub.send(id, &msg) as usize;
+        let agent = ov.is_none() && NATIVE.contains(&r.cmd.as_str()) && st.hub.agent_send(id, json!({ "cmd": r.cmd, "arg": r.arg }));
+        delivered += (st.hub.send(id, &msg) || agent) as usize;
     }
     let target = if ids.len() == 1 { Some(ids[0].as_str()) } else { None };
     // Arguments are short (a percentage, an announcement); keep the log bounded anyway.
@@ -966,7 +988,7 @@ async fn device_register(State(st): State<Shared>, ConnectInfo(addr): ConnectInf
         return Err(ApiError(StatusCode::TOO_MANY_REQUESTS, "çok fazla eşleşmemiş cihaz"));
     }
     let platform = match r.platform.as_str() {
-        p @ ("android" | "linux") => p,
+        p @ ("android" | "linux" | "windows") => p,
         _ => "web",
     };
     let id = uuid::Uuid::new_v4().to_string();
@@ -1001,11 +1023,12 @@ struct DevState {
     override_msg: Option<String>,
     pairing_code: Option<String>,
     pairing_expires: Option<i64>,
+    platform: String,
 }
 
 async fn display_state(st: &Shared, id: &str) -> R<Value> {
     let d: DevState = sqlx::query_as(
-        "SELECT name, paired, room_id, override_msg, pairing_code, pairing_expires FROM devices WHERE id = ?",
+        "SELECT name, paired, room_id, override_msg, pairing_code, pairing_expires, platform FROM devices WHERE id = ?",
     )
     .bind(id)
     .fetch_optional(&st.db)
@@ -1064,6 +1087,8 @@ async fn display_state(st: &Shared, id: &str) -> R<Value> {
         "events": events,
         "override": d.override_msg,
         "lock": crate::branding::screen_lock(&st.db).await?,
+        // Only the Android app checks the PIN offline; every other screen asks the server (rate-limited).
+        "kiosk_pin": if d.platform == "android" { branding::kiosk_pin(&st.db).await? } else { Value::Null },
         "branding": branding::payload(st).await?,
         "wifi": branding::wifi(&st.db).await?,
         "look": look::for_room(&st.db, room.as_ref().map(|r| r.id)).await?,
@@ -1160,4 +1185,90 @@ async fn display_end(d: Device, State(st): State<Shared>, Json(r): Json<EndReq>)
     crate::integrations::emit_booking(&st, "booking.updated", r.event_id);
     notify_room(&st, room).await;
     Ok(Json(json!({ "ok": true })))
+}
+
+// ---------- remote management: screenshots, agent, kiosk exit ----------
+
+const SHOT_MAX: usize = 4 << 20;
+
+/// A screen uploads the screenshot it was asked for (JPEG or PNG body).
+async fn display_screenshot(d: Device, State(st): State<Shared>, h: HeaderMap, body: axum::body::Bytes) -> R<Json<Value>> {
+    let ct = match h.get(header::CONTENT_TYPE).and_then(|v| v.to_str().ok()) {
+        Some("image/jpeg") if body.starts_with(&[0xFF, 0xD8]) => "image/jpeg",
+        Some("image/png") if body.starts_with(b"\x89PNG") => "image/png",
+        _ => return Err(bad("JPEG ya da PNG olmalı")),
+    };
+    // Only an answer to the panel's request (within 60 s, once): no unsolicited or repeated uploads.
+    let asked = st.hub.shot_asked.lock().unwrap().remove(&d.id);
+    if !asked.is_some_and(|t| now() - t <= 60) {
+        return Err(ApiError(StatusCode::CONFLICT, "ekran görüntüsü istenmedi"));
+    }
+    let mut shots = st.hub.shots.lock().unwrap();
+    // Screenshots are for a quick look: keep each for 10 minutes at most.
+    shots.retain(|_, (at, _, _)| now() - *at < 600);
+    shots.insert(d.id.clone(), (now(), ct, body.to_vec()));
+    drop(shots);
+    st.hub.changed();
+    Ok(Json(json!({ "ok": true })))
+}
+
+async fn device_screenshot(_: Admin, State(st): State<Shared>, Path(id): Path<String>) -> R<Response> {
+    let shot = st.hub.shots.lock().unwrap().get(&id).filter(|(at, _, _)| now() - at < 600).cloned();
+    let (at, ct, bytes) = shot.ok_or(NOT_FOUND)?;
+    Ok((
+        [(header::CONTENT_TYPE, ct.to_string()), (header::CACHE_CONTROL, "no-store".into()), (header::HeaderName::from_static("x-taken-at"), at.to_string())],
+        bytes,
+    )
+        .into_response())
+}
+
+/// Long poll for a `roomcrow --screen` agent: commands queued for its screen, or [] after 25 s.
+async fn agent_poll(d: Device, State(st): State<Shared>) -> R<Json<Value>> {
+    Ok(Json(json!(st.hub.agent_poll(&d.id, Duration::from_secs(25)).await)))
+}
+
+#[derive(Deserialize)]
+struct KioskExitReq {
+    pin: String,
+}
+
+/// Browser screens: the hidden corner's "Exit kiosk" checks the kiosk PIN here and tells the agent to close the browser.
+async fn display_kiosk_exit(d: Device, State(st): State<Shared>, Json(r): Json<KioskExitReq>) -> R<Json<Value>> {
+    limit(&st, d.ip.unwrap_or(IpAddr::from([0, 0, 0, 0])), "kiosk-pin", 5, 300).await?;
+    let p = branding::kiosk_pin(&st.db).await?;
+    let ok = sha256(&format!("{}:{}", p["salt"].as_str().unwrap_or(""), r.pin.trim())) == p["hash"].as_str().unwrap_or("-");
+    record(&st, &format!("ekran:{}", d.name), d.ip, if ok { "device.kiosk_exit" } else { "security.kiosk_pin_failed" }, Some(&d.id), Value::Null).await;
+    if !ok {
+        return Err(ApiError(StatusCode::FORBIDDEN, "PIN yanlış"));
+    }
+    let agent = st.hub.agent_send(&d.id, json!({ "cmd": "exit_kiosk" }));
+    Ok(Json(json!({ "agent": agent })))
+}
+
+/// The agent swaps its device token for a one-time code (60 s) to put in the browser's URL,
+/// so the token itself never shows on a process command line.
+async fn agent_handoff(d: Device, State(st): State<Shared>, h: HeaderMap) -> R<Json<Value>> {
+    let token = h.get(header::AUTHORIZATION).and_then(|v| v.to_str().ok()).and_then(|v| v.strip_prefix("Bearer ")).ok_or(UNAUTHORIZED)?;
+    let code = random_token();
+    let mut m = st.hub.handoffs.lock().unwrap();
+    m.retain(|_, (_, at)| now() - *at < 60);
+    if m.len() >= 500 {
+        return Err(ApiError(StatusCode::TOO_MANY_REQUESTS, "çok fazla istek"));
+    }
+    m.insert(code.clone(), (token.to_string(), now()));
+    let _ = d.id;
+    Ok(Json(json!({ "code": code })))
+}
+
+#[derive(Deserialize)]
+struct HandoffReq {
+    code: String,
+}
+
+/// The kiosk page redeems the one-time code for the device token (once, within 60 s).
+async fn display_handoff(State(st): State<Shared>, ConnectInfo(addr): ConnectInfo<SocketAddr>, Json(r): Json<HandoffReq>) -> R<Json<Value>> {
+    limit(&st, canonical(addr.ip()), "handoff", 30, 600).await?;
+    let got = st.hub.handoffs.lock().unwrap().remove(&r.code).filter(|(_, at)| now() - at < 60);
+    let (token, _) = got.ok_or(NOT_FOUND)?;
+    Ok(Json(json!({ "token": token })))
 }

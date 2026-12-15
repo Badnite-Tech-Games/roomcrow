@@ -1,10 +1,6 @@
 // Door-screen notices, classifications and wayfinding presets. Keys mirror server/src/presets.rs.
-import {
-  ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Ban, BellOff, BadgeCheck, CameraOff, Car, ConciergeBell, Coffee, Crown, DoorClosed, DoorOpen,
-  Eraser, EyeOff, FileLock, Footprints, Hourglass, IdCard, Languages, LaptopMinimal, Lock, LogIn, LogOut, Moon, PhoneOff, Presentation,
-  Radio, ShieldCheck, SprayCan, Toilet, TriangleAlert, Users, Utensils, UtensilsCrossed, Video, VideoOff, VolumeX, Wifi, Wrench, ArrowUpDown,
-  Router, Clock, Church, type LucideIcon,
-} from 'lucide-react'
+import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, type LucideIcon } from 'lucide-react'
+import { ICON_LIB } from './iconlib'
 
 export type Tone = 'info' | 'ok' | 'warn' | 'danger' | 'neutral'
 export type Lang2 = 'tr' | 'en'
@@ -43,13 +39,23 @@ export const NOTICES: NoticeDef[] = [
   { key: 'overflow', icon: 'Users', tone: 'warn', tr: 'Oda dolu, ek kişi alınmaz', en: 'Room at capacity' },
 ]
 
-export const ICONS: Record<string, LucideIcon> = {
-  Wifi, Utensils, Coffee, PhoneOff, VideoOff, CameraOff, VolumeX, BellOff, DoorClosed, Video, Languages, Users, EyeOff, FileLock, ShieldCheck,
-  LaptopMinimal, Eraser, SprayCan, Wrench, UtensilsCrossed, Hourglass, IdCard, ConciergeBell, Radio, Presentation, Router, Crown, Lock, Ban,
-  BadgeCheck, TriangleAlert, Moon, Clock, DoorOpen, LogIn, LogOut, Toilet, ArrowUpDown, Footprints, Car, Church,
-}
+export const ICONS: Record<string, LucideIcon> = ICON_LIB
 
-export const noticeDef = (key: string) => NOTICES.find((n) => n.key === key.split('@')[0])
+// ---------- custom notices and signs (Settings > Door displays), keys start with `x_` ----------
+
+export type CustomDef = { key: string; icon: string; tone?: Tone; tr: string; en: string }
+let customNotices: NoticeDef[] = []
+let customWays: WayKind[] = []
+/** Fills the custom catalogue from the server's settings (panel) or the door state (screen). */
+export function setCustom(cfg: { custom_notices?: CustomDef[]; custom_ways?: CustomDef[] } | undefined) {
+  const fill = (d: CustomDef) => ({ ...d, tr: d.tr || d.en, en: d.en || d.tr })
+  customNotices = (cfg?.custom_notices ?? []).map((d) => ({ ...fill(d), tone: d.tone ?? 'info' }))
+  customWays = (cfg?.custom_ways ?? []).map(fill)
+}
+export const allNotices = () => [...NOTICES, ...customNotices]
+export const allWays = () => [...WAY_KINDS, ...customWays]
+
+export const noticeDef = (key: string) => allNotices().find((n) => n.key === key.split('@')[0])
 /** "catering@12:30" -> { key: 'catering', param: '12:30' } */
 export const parseNotice = (s: string) => {
   const [key, param] = s.split('@')
@@ -57,7 +63,7 @@ export const parseNotice = (s: string) => {
 }
 export const noticeLabel = (s: string, lang: Lang2) => {
   const { key, param } = parseNotice(s)
-  const d = NOTICES.find((n) => n.key === key)
+  const d = noticeDef(key)
   return d ? `${d[lang]}${param ? ` ${param}` : ''}` : key
 }
 
@@ -126,5 +132,5 @@ export const WAY_DIRS: { key: string; icon: LucideIcon; tr: string; en: string }
   { key: 'up', icon: ArrowUp, tr: 'Yukarı', en: 'Up' },
   { key: 'down', icon: ArrowDown, tr: 'Aşağı', en: 'Down' },
 ]
-export const wayKind = (k: string) => WAY_KINDS.find((w) => w.key === k)
+export const wayKind = (k: string) => allWays().find((w) => w.key === k)
 export type WayPoint = { k: string; a: string }

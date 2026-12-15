@@ -110,19 +110,50 @@ Change the password right after signing in (key icon, bottom left).
 
 ![Screens](screenshots/en/panel-screens.jpg)
 
-Click a screen to see its system (Android/Linux/Windows version, app version, model, IP address, battery,
-latency, uptime) and to control it remotely: rename it, move it to another room, reload, clear cache, sleep, wake,
-send an announcement, or delete it. A deleted screen is signed out at once.
+### Linux and Windows PCs as screens
 
-**Linux or Raspberry Pi screens** (Chromium under the Cage compositor):
+Any PC with Chromium, Google Chrome or Microsoft Edge can be a managed door screen. Copy the Roomcrow program
+(the same file as the server) to it and run, as the user who is signed in on the screen:
 
 ```sh
-cage -- chromium --kiosk --noerrdialogs --disable-session-crashed-bubble \
-  --ignore-certificate-errors-spki-list=<FINGERPRINT> https://<server>:8787/display
+roomcrow --screen <server> --pin <FINGERPRINT> --autostart          # Linux
+roomcrow-windows-x64.exe --screen <server> --pin <FINGERPRINT> --autostart   # Windows
 ```
 
-The fingerprint is shown under **Settings > About**. **Windows screens:** use Microsoft Edge in kiosk mode
-(`msedge --kiosk https://<server>:8787/display --edge-kiosk-type=fullscreen`) or Windows *Assigned access*.
+The exact line, with your server and fingerprint, is under **Settings > Network > Linux and Windows screens**
+(click to copy). What it does:
+
+- opens `https://<server>:8787/display` full screen in kiosk mode, with its own browser profile;
+- trusts **only** the certificate whose fingerprint you gave (no warning, no other certificate accepted);
+  the fingerprint is required on the first run, so a look-alike server on the network cannot take the screen;
+- reopens the browser if it is closed or crashes;
+- carries out the panel's commands (below); `--autostart` adds a Scheduled Task at sign-in (Windows) or an
+  XDG autostart entry (Linux desktop).
+
+A Linux box without a desktop: install `cage` and Chromium; `roomcrow --screen` then starts the browser
+inside Cage. Run it from a systemd service or the console autologin of the kiosk user.
+Its own settings live in `%LOCALAPPDATA%\Roomcrow\screen` (Windows) or `~/.local/share/roomcrow-screen`.
+
+**A plain browser** (no app, no `--screen`) also works: open `https://<server>:8787/display`. It can only be
+reloaded, slept and woken remotely.
+
+### Remote management
+
+Click a screen to see its system (Android/Linux/Windows version, app version, model, IP address, battery,
+latency, uptime) and to manage it:
+
+| Action | Android app | `--screen` (Linux/Windows) | Plain browser |
+|---|---|---|---|
+| Rename, move to another room, announcement, unpair | yes | yes | yes |
+| Reload, clear cache, sleep, wake | yes | yes | yes |
+| **Screenshot** (shown in the panel) | yes | yes (Linux: `grim` or ImageMagick `import`) | no |
+| **Restart app** | yes | restarts the browser | reloads |
+| **Reboot device** | device owner only | yes (Linux: `systemctl reboot` must be allowed) | no |
+| Volume, mute, brightness | yes | yes (Linux: `wpctl`/`pactl`/`amixer`, `brightnessctl`/`ddcutil`; Windows: brightness on built-in panels only) | no |
+| **Exit kiosk** | yes | closes the browser until *Restart app* | no |
+
+Screenshots stay in the server's memory only (the newest one per screen) and need the *screens* permission.
+Every command is written to the activity log. A deleted screen is signed out at once.
 
 ## 5. Lock a screen into kiosk mode
 
@@ -131,9 +162,20 @@ The fingerprint is shown under **Settings > About**. **Windows screens:** use Mi
   app *device owner* on a freshly reset device without accounts:
   `adb shell dpm set-device-owner tech.badnite.roomcrow/.AdminReceiver`. Then there are no system bars, no
   lock screen and no way out except the hidden exit.
-- **Hidden exit:** tap **7 times within 5 seconds in the top-left corner**, enter the PIN (chosen on first
-  use), then *Settings > Exit*. Settings also has *Remove device-owner lock*. By hand:
+- **Kiosk PIN:** one PIN for all screens, set in the panel under **Settings > Security > Kiosk PIN**.
+  **The default PIN is `1234`; change it right after setup.** The panel shows a warning while the default is in
+  use. A new PIN reaches online screens within seconds; Android checks it offline, so it also works without
+  network (the last PIN the screen received applies).
+- **Leaving the kiosk on Android:** tap **7 times within 5 seconds in the top-left corner** of the screen,
+  enter the kiosk PIN, then *Settings > Exit kiosk*. Settings also has *Remove device-owner lock*. By hand:
   `adb shell dpm remove-active-admin tech.badnite.roomcrow/.AdminReceiver`.
+- **Leaving the kiosk on a `--screen` PC:** the same 7 taps (or clicks) in the top-left corner open the screen
+  info; enter the kiosk PIN and press *Exit kiosk*: the browser closes and the desktop is free. *Restart app* in
+  the panel brings it back. Five wrong PINs in five minutes lock the field for a while.
+- **From the panel:** *Exit kiosk* on the screen's page does the same remotely, without a PIN (it needs the
+  *screens* permission and is logged).
+- **Plain browser kiosks** (Edge `--kiosk`, Chromium in Cage) are left with the browser's or the system's own
+  means (Alt+F4, Ctrl+Alt+Del); prefer `roomcrow --screen`.
 - **Changes on the screen** (booking, ending a meeting early) can require an administrator password:
   **Settings > Security > Ask for the administrator password on the screen**.
 
@@ -177,6 +219,15 @@ Open a meeting to set:
   offers worldwide ones (UNCLASSIFIED, OFFICIAL, RESTRICTED, CONFIDENTIAL, SECRET, TOP SECRET); NATO and
   company markings are in both. A classified or *private* meeting hides its title and organiser on the door.
 - **Programme**: an optional timeline shown beside the status.
+
+**Your own notices and signs.** When the built-in list lacks something (*No bicycles*, *Lab*, *Hall B*), add it
+under **Settings > Door screens > Custom notices / Custom signs**: pick an icon from the icon library (search by
+English name: phone, car, coffee…), write the text in Turkish and/or English, and for notices a colour (info,
+positive, warning, prohibition, neutral). They then appear in every notice picker and in the room's sign editor.
+Deleting one removes it from the doors too.
+
+**Guest Wi-Fi** shows as a card with a QR code in the side column of the door screen (under the countdown), so
+the other notices stay on one tidy row.
 
 ### Door-screen look
 
@@ -233,12 +284,13 @@ Outgoing connections never reach loopback or link-local addresses; private LAN a
 ![Settings](screenshots/en/panel-settings-network.jpg)
 
 - **General**: language, company name and logo, time zone, date and time format, week start, weather city.
-- **Network**: the **listen address** (which IP/interface the server accepts connections on), allowed client
+- **Network**: the command line for Linux and Windows screens, the **listen address** (which IP/interface the server accepts connections on), allowed client
   networks, HTTPS status and the screen address. A change applies after the service restarts; if the chosen
   address cannot be bound the server falls back to the default so you can never lock yourself out.
-- **Security**: ask for the administrator password on door screens, session length (sign-in attempts are rate-limited per address).
+- **Security**: kiosk PIN (default `1234`), ask for the administrator password on door screens, session length
+  (sign-in attempts are rate-limited per address).
 - **Guest Wi-Fi**: network name and password, optionally shown on door screens.
-- **Door screens**: defaults (language, notices, quick-book length, working hours).
+- **Door screens**: defaults (language, notices, quick-book length, working hours), custom notices and signs.
 - **Notifications / e-mail**: pointer to Integrations.
 - **Data**: backup download, retention of the log and old meetings.
 - **About**: version, data folder, uptime, database size, TLS fingerprint.
@@ -259,6 +311,10 @@ Outgoing connections never reach loopback or link-local addresses; private LAN a
 | Screen shows *Cannot reach the server* | Server running? Port 8787 open between screen and server? The app retries every 5 seconds |
 | Screen is not in the list | It must be on a network the server allows (Settings > Network); try the address by hand |
 | Android app shows *App is pinned* | Normal without device owner; see [kiosk lock](#5-lock-a-screen-into-kiosk-mode) |
-| Notch or camera hole covers text | Update the app (0.3.1 or later) and reload the screen |
+| Notch or camera hole covers text | Update the app and reload the screen |
+| Forgot the kiosk PIN | Set a new one in the panel (Settings > Security); online screens take it at once |
+| Screenshot / reboot buttons are grey | The screen is a plain browser: use the Android app or `roomcrow --screen` |
+| `--screen` says the certificate does not match | Wrong fingerprint, or another machine answers at that address; copy the line again from Settings > Network |
+| `--screen` reboot does nothing on Linux | Allow the user to run `systemctl reboot` (polkit) or `sudo -n /sbin/reboot` |
 | Locked out of the panel | `roomcrow --reset-password` on the server |
 | Server will not start on the chosen address | It falls back to the default; check the log entry *server.bind_fallback* |
