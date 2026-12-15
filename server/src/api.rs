@@ -1234,7 +1234,14 @@ struct KioskExitReq {
 
 /// Browser screens: the hidden corner's "Exit kiosk" checks the kiosk PIN here and tells the agent to close the browser.
 async fn display_kiosk_exit(d: Device, State(st): State<Shared>, Json(r): Json<KioskExitReq>) -> R<Json<Value>> {
+    // Only a screen run by `roomcrow --screen` can leave kiosk this way; others get no PIN oracle.
+    let paired: Option<i64> = sqlx::query_scalar("SELECT paired FROM devices WHERE id = ?").bind(&d.id).fetch_optional(&st.db).await?;
+    if paired != Some(1) || !st.hub.agent_online(&d.id) {
+        return Ok(Json(json!({ "agent": false })));
+    }
     limit(&st, d.ip.unwrap_or(IpAddr::from([0, 0, 0, 0])), "kiosk-pin", 5, 300).await?;
+    // Server-wide cap too: many devices or addresses cannot add up to a brute force.
+    limit(&st, IpAddr::from([0, 0, 0, 0]), "kiosk-pin-all", 20, 300).await?;
     let p = branding::kiosk_pin(&st.db).await?;
     let ok = sha256(&format!("{}:{}", p["salt"].as_str().unwrap_or(""), r.pin.trim())) == p["hash"].as_str().unwrap_or("-");
     record(&st, &format!("ekran:{}", d.name), d.ip, if ok { "device.kiosk_exit" } else { "security.kiosk_pin_failed" }, Some(&d.id), Value::Null).await;
