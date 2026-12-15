@@ -131,6 +131,58 @@ pub fn timeline(list: &[TimelineItem]) -> R<Option<String>> {
     Ok((!clean.is_empty()).then(|| serde_json::to_string(&clean).unwrap_or_default()))
 }
 
+/// Kind of a non-talk flow item: a built-in notice or a custom one.
+pub fn flow_kind(k: &str) -> R<String> {
+    if NOTICES.contains(&k) || custom_key(k) { Ok(k.to_string()) } else { Err(bad("geçersiz akış türü")) }
+}
+
+/// Minutes from `from` to `to` (HH:MM); an earlier `to` means past midnight.
+pub fn span(from: &str, to: &str) -> R<i64> {
+    if !time_ok(from) || !time_ok(to) {
+        return Err(bad("saat SS:DD olmalı"));
+    }
+    let m = |s: &str| s[..2].parse::<i64>().unwrap_or(0) * 60 + s[3..].parse::<i64>().unwrap_or(0);
+    Ok((m(to) - m(from)).rem_euclid(1440))
+}
+
+/// Id of an extra guest network: 1-12 of [a-z0-9]; "" = default network.
+pub fn wifi_id(s: &str) -> R<Option<String>> {
+    match s.trim() {
+        "" => Ok(None),
+        s if s.len() <= 12 && s.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit()) => Ok(Some(s.to_string())),
+        _ => Err(bad("geçersiz Wi-Fi ağı")),
+    }
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+pub struct WifiNet {
+    pub id: String,
+    #[serde(default)]
+    pub name: String,
+    pub ssid: String,
+    #[serde(default)]
+    pub password: String,
+}
+
+/// Extra guest networks (max 10, unique ids); JSON text, None when empty.
+pub fn wifi_nets(list: &[WifiNet]) -> R<Option<String>> {
+    if list.len() > 10 {
+        return Err(bad("en fazla 10 Wi-Fi ağı"));
+    }
+    let ok = |s: &str, max: usize| s.chars().count() <= max && !s.chars().any(char::is_control);
+    let mut seen = vec![];
+    let mut clean = vec![];
+    for w in list {
+        let (id, name, ssid) = (w.id.trim(), w.name.trim(), w.ssid.trim());
+        if wifi_id(id)?.is_none() || seen.contains(&id) || ssid.is_empty() || !ok(ssid, 32) || !ok(name, 40) || !ok(&w.password, 63) {
+            return Err(bad("geçersiz Wi-Fi ağı"));
+        }
+        seen.push(id);
+        clean.push(WifiNet { id: id.into(), name: name.into(), ssid: ssid.into(), password: w.password.clone() });
+    }
+    Ok((!clean.is_empty()).then(|| serde_json::to_string(&clean).unwrap_or_default()))
+}
+
 pub fn note(s: &str) -> R<Option<String>> {
     let s = s.trim();
     if s.chars().count() > 140 {
@@ -168,6 +220,20 @@ mod tests {
         assert!(notices(&["x_bike1".into()]).is_ok());
         assert!(notices(&["x_Bad".into()]).is_err());
         assert!(notices(&["x_".into()]).is_err());
+    }
+
+    #[test]
+    fn flow_and_wifi() {
+        assert_eq!(span("10:30", "10:45").ok(), Some(15));
+        assert_eq!(span("23:50", "00:10").ok(), Some(20));
+        assert!(span("10:3", "11:00").is_err());
+        assert!(flow_kind("break").is_ok() && flow_kind("x_lunch").is_ok() && flow_kind("bogus").is_err());
+        assert!(wifi_id("").is_ok_and(|v| v.is_none()));
+        assert!(wifi_id("Guest!").is_err());
+        let net = |id: &str, ssid: &str| WifiNet { id: id.into(), name: "".into(), ssid: ssid.into(), password: "x".into() };
+        assert!(wifi_nets(&[net("a1", "Guest")]).is_ok_and(|v| v.is_some()));
+        assert!(wifi_nets(&[net("a1", "G"), net("a1", "H")]).is_err());
+        assert!(wifi_nets(&[net("a1", " ")]).is_err());
     }
 
     #[test]

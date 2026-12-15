@@ -8,7 +8,7 @@
 
 ## Ne işe yarar
 
-1.0 ile yeni: Android, Linux ve Windows ekranlar için uzaktan yönetim (ekran görüntüsü, yeniden başlatma, uygulamayı yeniden açma, ses, parlaklık, kiosktan çıkış), her bilgisayarı yönetilen kapı ekranına çeviren `roomcrow --screen`, panelden değişen kiosk PIN, ikon kütüphanesiyle kendi duyuru ve yön işaretleriniz, daha derli toplu Wi-Fi kartı. 0.3 ile gelenler: kullanıcılar ve roller, program görünümleri (gün–yıl), süzülebilir kayıtlar, entegrasyonlar (takvim bağlantısı, e-posta ile rezervasyon, web kancaları, API anahtarları, CSV), tek tıkla kapı duyuruları, konuşmacı ve gündem, yön tabelası, gizlilik dereceleri, video arka plan, Android kiosk kilidi, şifre sıfırlama.
+1.1 ile yeni: konuşmacı, mola ve ikram saatleriyle toplantı akışı (kapıda geri sayımlı kuşak), toplantıya göre seçilen birden fazla misafir Wi-Fi ağı, seçicilerden anında yeni duyuru ve yön işareti. 1.0 ile gelenler: Android, Linux ve Windows ekranlar için uzaktan yönetim (ekran görüntüsü, yeniden başlatma, uygulamayı yeniden açma, ses, parlaklık, kiosktan çıkış), her bilgisayarı yönetilen kapı ekranına çeviren `roomcrow --screen`, panelden değişen kiosk PIN, ikon kütüphanesiyle kendi duyuru ve yön işaretleriniz, daha derli toplu Wi-Fi kartı. 0.3 ile gelenler: kullanıcılar ve roller, program görünümleri (gün–yıl), süzülebilir kayıtlar, entegrasyonlar (takvim bağlantısı, e-posta ile rezervasyon, web kancaları, API anahtarları, CSV), tek tıkla kapı duyuruları, konuşmacı ve gündem, yön tabelası, gizlilik dereceleri, video arka plan, Android kiosk kilidi, şifre sıfırlama.
 
 Her toplantı odasının kapısındaki tablet, koridorun öbür ucundan okunacak şekilde odanın
 **müsait** (yeşil), **birazdan dolu** (turuncu, 15 dakika içinde) ya da **dolu** (kırmızı)

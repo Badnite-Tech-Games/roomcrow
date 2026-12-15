@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { Clock, Database, Globe, Info as InfoIcon, Lock, LogOut, Mail, Monitor, Network, Wifi } from 'lucide-react'
+import { Clock, Database, Globe, Info as InfoIcon, Lock, LogOut, Mail, Monitor, Network, Plus, Wifi, X } from 'lucide-react'
 import { api, fmtDuration, type Look } from '../api'
 import { AppearanceEditor } from './Appearance'
 import { NoticePicker } from './NoticePicker'
 import { CustomMarks } from './CustomMarks'
-import { setCustom, type CustomDef } from '../presets'
+import { setCustom, type CustomDef, type WifiNet } from '../presets'
 import { getLang, locale, setLang, t, type Lang } from '../i18n'
 import '../settings.css'
 
@@ -24,6 +24,7 @@ type Cfg = {
   wifi_ssid: string
   wifi_password: string
   wifi_show: boolean
+  wifi_extra: WifiNet[]
   audit_keep_days: number
   events_keep_days: number
   session_days: number
@@ -424,14 +425,19 @@ export function SettingsPage({ onLogout, toast, info, onBrand }: { onLogout: () 
     ),
 
     wifi: (
-      <Section title={t('Misafir Wi-Fi')} foot={t('Açıksa, “Wi-Fi bilgisi” duyurusu seçilen toplantılarda kapı ekranı ağ adını ve şifreyi gösterir.')}>
-        {txt('wifi_ssid', t('Ağ adı (SSID)'), 32)}
-        {txt('wifi_password', t('Şifre'), 63)}
-        <label className="row">
-          <span>{t('Kapı ekranlarında göster')}</span>
-          <input type="checkbox" className="switch" checked={c?.wifi_show ?? false} onChange={(e) => save({ wifi_show: e.target.checked })} />
-        </label>
-      </Section>
+      <>
+        <Section title={t('Misafir Wi-Fi')} foot={t('Açıksa, “Wi-Fi bilgisi” duyurusu seçilen toplantılarda kapı ekranı ağ adını ve şifreyi gösterir.')}>
+          {txt('wifi_ssid', t('Ağ adı (SSID)'), 32)}
+          {txt('wifi_password', t('Şifre'), 63)}
+          <label className="row">
+            <span>{t('Kapı ekranlarında göster')}</span>
+            <input type="checkbox" className="switch" checked={c?.wifi_show ?? false} onChange={(e) => save({ wifi_show: e.target.checked })} />
+          </label>
+        </Section>
+        <Section title={t('Diğer misafir ağları')} foot={t('Toplantı düzenlerken “Wi-Fi bilgisi” duyurusunu seçince bu ağlardan biri seçilebilir; kapıda o toplantı için o ağ görünür. En fazla 10.')}>
+          {c && <WifiList value={c.wifi_extra ?? []} onChange={(v) => save({ wifi_extra: v }, true)} />}
+        </Section>
+      </>
     ),
 
     doors: (
@@ -540,5 +546,31 @@ export function SettingsPage({ onLogout, toast, info, onBrand }: { onLogout: () 
         <div className="st-body">{body[sec]}</div>
       </div>
     </main>
+  )
+}
+
+/** Extra guest networks: name, SSID, password; saved on blur. */
+function WifiList({ value, onChange }: { value: WifiNet[]; onChange: (v: WifiNet[]) => void }) {
+  const [list, setList] = useState(value)
+  const commit = (v: WifiNet[]) => (setList(v), onChange(v.filter((w) => w.ssid.trim())))
+  const edit = (i: number, patch: Partial<WifiNet>) => setList((l) => l.map((w, j) => (j === i ? { ...w, ...patch } : w)))
+  return (
+    <div className="cm">
+      {list.map((w, i) => (
+        <div key={w.id} className="cm-row">
+          <input className="field" maxLength={40} placeholder={t('Ad (ör. Etkinlik)')} value={w.name} onChange={(e) => edit(i, { name: e.target.value })} onBlur={() => commit(list)} />
+          <input className="field" maxLength={32} placeholder={t('Ağ adı (SSID)')} value={w.ssid} onChange={(e) => edit(i, { ssid: e.target.value })} onBlur={() => commit(list)} />
+          <input className="field" maxLength={63} placeholder={t('Şifre')} value={w.password} onChange={(e) => edit(i, { password: e.target.value })} onBlur={() => commit(list)} />
+          <button type="button" className="icon-btn" aria-label={t('Sil')} onClick={() => commit(list.filter((_, j) => j !== i))}>
+            <X size={14} />
+          </button>
+        </div>
+      ))}
+      {list.length < 10 && (
+        <button type="button" className="btn small" onClick={() => setList([...list, { id: Math.random().toString(36).slice(2, 10).padEnd(8, '0'), name: '', ssid: '', password: '' }])}>
+          <Plus size={14} /> {t('Ağ ekle')}
+        </button>
+      )}
+    </div>
   )
 }

@@ -8,7 +8,7 @@
 
 ## What it does
 
-New in 1.0: remote management for Android, Linux and Windows screens (screenshot, reboot, restart, volume, brightness, kiosk exit), `roomcrow --screen` turns any PC into a managed door screen, a kiosk PIN set from the panel, your own notices and signs with an icon library, a tidier Wi-Fi card. Since 0.3: users and roles, schedule views (day to year), filterable activity log, integrations (calendar feed, booking by email, webhooks, API keys, CSV), one-tap door notices, speakers and agenda, wayfinding, classification markings, video backgrounds, Android kiosk lock, password reset.
+New in 1.1: meeting flow with speakers, breaks and catering on the clock (a countdown band on the door), several guest Wi-Fi networks picked per meeting, new notices and signs made right from the pickers. 1.0: remote management for Android, Linux and Windows screens (screenshot, reboot, restart, volume, brightness, kiosk exit), `roomcrow --screen` turns any PC into a managed door screen, a kiosk PIN set from the panel, your own notices and signs with an icon library, a tidier Wi-Fi card. Since 0.3: users and roles, schedule views (day to year), filterable activity log, integrations (calendar feed, booking by email, webhooks, API keys, CSV), one-tap door notices, speakers and agenda, wayfinding, classification markings, video backgrounds, Android kiosk lock, password reset.
 
 A tablet next to each meeting-room door shows, from across the corridor, whether the room is
 **free** (green), **about to be taken** (amber, within 15 minutes) or **busy** (red), how long is

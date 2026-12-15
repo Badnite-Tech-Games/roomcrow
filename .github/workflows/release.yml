@@ -61,7 +61,10 @@ jobs:
         run: |
           gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" \
             --title "Roomcrow ${GITHUB_REF_NAME#v}" --notes-file - <<'NOTES'
-          Roomcrow 1.0: meeting-room door displays for your own network. No cloud, no licence keys, no per-screen fees.
+          Roomcrow: meeting-room door displays for your own network. No cloud, no licence keys, no per-screen fees.
+
+          New in 1.1: meeting flow with speakers, breaks and catering on the clock (a band with countdowns on the door),
+          several guest Wi-Fi networks picked per meeting, and new notices or signs made right from the pickers.
 
           - Door screens: free / soon / busy, countdown, day timeline, quick booking and end early at the door,
             speakers, agenda, notices (built-in and your own, with an icon library), wayfinding, classification markings, guest Wi-Fi card with QR

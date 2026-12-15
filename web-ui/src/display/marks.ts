@@ -10,7 +10,7 @@ const lang = () => (locale().startsWith('tr') ? 'tr' : 'en')
 export function notice(raw: string) {
   const { key, param } = parseNotice(raw)
   const d = noticeDef(key)
-  return { key, time: param || undefined, Icon: (d && ICONS[d.icon]) || Info, label: d ? d[lang()] : key.replace(/_/g, ' '), gone: !d && key.startsWith('x_'), hot: key === 'do_not_disturb' || key === 'door_closed' }
+  return { key, time: param || undefined, Icon: (d && ICONS[d.icon]) || Info, label: d ? d[lang()] : key.replace(/_/g, ' '), tone: d?.tone ?? 'info', gone: !d && key.startsWith('x_'), hot: key === 'do_not_disturb' || key === 'door_closed' }
 }
 
 export function classification(key: string) {

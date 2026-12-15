@@ -210,7 +210,11 @@ Ad, kapasite, kat ya da bina. **Yön tabelası** kapı ekranına havalimanı tar
 
 Bir toplantıyı açıp şunları ayarlayın:
 
-- **Konuşmacılar:** kapı ekranında görünen adlar, isteğe bağlı zamanlı sıralar.
+- **Akış:** her biri başlangıç ve bitiş saatli konuşmalar, molalar ve ikramlar; konuşmanın konuşmacısı ve
+  konusu olur. Kapı ekranı toplantı süresi boyunca bir kuşak, o anki maddeyi ve bitişine kalan süreyi,
+  sıradakini gösterir ("Sırada: Mola 12:06, 5 dk sonra"). *+ Konuşmacı*, *Mola* ya da *İkram* ile satır
+  ekleyin; kendi duyurularınız dahil her duyuru bir satır olabilir.
+- **Konuşmacılar:** kapı ekranında görünen adlar.
 - **Duyurular, tek tıkla:** Wi-Fi bilgisi, ikram saati, mola, telefon yasak, kayıt yasak, fotoğraf yasak,
   sessizlik, rahatsız etmeyin, kapı kapalı, görüntülü görüşme sürüyor, simultane çeviri, kimlik kontrolü,
   masa boş kalsın, temizlik ve daha fazlası. Zamanlı olanlar (ikram, mola, temizlik, hazırlık) saat sorar.
@@ -225,10 +229,14 @@ Bir toplantıyı açıp şunları ayarlayın:
 *B salonu*) **Ayarlar > Kapı ekranları > Özel duyurular / Özel yön işaretleri** altında ekleyin: ikon
 kütüphanesinden ikon seçin (İngilizce adla arayın: phone, car, coffee…), metni Türkçe ve/veya İngilizce yazın,
 duyurular için renk seçin (bilgi, olumlu, uyarı, yasak, nötr). Sonra tüm duyuru seçicilerde ve odanın yön
-işareti düzenleyicisinde görünürler. Silineni kapılardan da kalkar.
+işareti düzenleyicisinde görünürler. Duyuru seçicideki *Yeni duyuru* ya da yön işareti düzenleyicisindeki
+*Yeni işaret* ile o anda da ekleyebilirsiniz. Silineni kapılardan da kalkar. Kapı ekranlarınız dil
+değiştiriyorsa iki dili de yazın: tek dilde yazılan metin her iki dilde de o haliyle görünür.
 
 **Misafir Wi-Fi** kapı ekranının yan sütununda (geri sayımın altında) QR kodlu bir kart olarak görünür; diğer
-duyurular derli toplu tek satırda kalır.
+duyurular derli toplu tek satırda kalır. Varsayılan ağın yanında **Ayarlar > Misafir Wi-Fi > Diğer misafir
+ağları** altında 10 ağ daha tutabilirsiniz (etkinlik ağı, iş ortağı ağı…). Toplantıda *Wi-Fi bilgisi*
+duyurusu seçiliyse ağını toplantıda seçin; o kapı varsayılan yerine o ağı gösterir.
 
 ### Kapı ekranı görünümü
 
@@ -290,7 +298,8 @@ Giden bağlantılar loopback ve link-local adreslere gidemez; özel ağ adresler
   sunucu varsayılana döner, böylece kendinizi dışarıda bırakmazsınız.
 - **Güvenlik:** kiosk PIN'i (varsayılan `1234`), kapı ekranında yönetici parolası isteme, oturum süresi (giriş denemeleri adres başına
   sınırlanır).
-- **Misafir Wi-Fi:** ağ adı ve parola, isteğe bağlı olarak kapı ekranlarında gösterilir.
+- **Misafir Wi-Fi:** ağ adı ve parola, isteğe bağlı olarak kapı ekranlarında gösterilir; toplantıların
+  seçebileceği diğer ağlar.
 - **Kapı ekranları:** varsayılanlar (dil, duyurular, hızlı rezervasyon süresi, çalışma saatleri), özel duyurular
   ve yön işaretleri.
 - **Bildirim / e-posta:** Entegrasyonlar sayfasına yönlendirir.
@@ -314,6 +323,7 @@ Giden bağlantılar loopback ve link-local adreslere gidemez; özel ağ adresler
 | Ekran listede yok | Sunucunun izin verdiği bir ağda olmalı (Ayarlar > Ağ); adresi elle deneyin |
 | Android uygulaması *Uygulama sabitlendi* diyor | Cihaz sahibi olmadan normaldir; bkz. [kiosk kilidi](#5-ekranı-kiosk-moduna-kilitleme) |
 | Çentik ya da kamera deliği yazıyı kapatıyor | Uygulamayı güncelleyin, ekranı yenileyin |
+| Android uygulaması yeniden kurulunca açılmıyor ("Lock Task Mode violation") | Eski uygulama sabitliyken kaldırılmış. `adb shell am task lock stop` çalıştırın ya da cihazı yeniden başlatın. Kaldırmadan önce kiosktan çıkın |
 | Kiosk PIN'ini unuttunuz | Panelden yenisini verin (Ayarlar > Güvenlik); çevrimiçi ekranlar hemen alır |
 | Ekran görüntüsü / yeniden başlatma düğmeleri gri | Ekran düz tarayıcı: Android uygulamasını ya da `roomcrow --screen` kullanın |
 | `--screen` sertifika uyuşmuyor diyor | Parmak izi yanlış ya da o adreste başka makine yanıt veriyor; satırı Ayarlar > Ağ'dan yeniden kopyalayın |

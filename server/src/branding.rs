@@ -301,7 +301,7 @@ async fn refresh_weather(st: &Shared) {
 /// Accepted keys of PUT /api/settings besides company, city, logo_mono, display_lang, screen_lock.
 const EXTRA: &[&str] = &[
     "tz", "date_fmt", "time_fmt", "week_start", "wifi_ssid", "wifi_password", "wifi_show", "default_notices", "quick_minutes",
-    "custom_notices", "custom_ways", "kiosk_pin", "work_start", "work_end", "audit_keep_days", "events_keep_days", "session_days", "listen_addr", "allow_nets",
+    "custom_notices", "custom_ways", "kiosk_pin", "wifi_extra", "work_start", "work_end", "audit_keep_days", "events_keep_days", "session_days", "listen_addr", "allow_nets",
 ];
 
 async fn text_or(db: &SqlitePool, key: &str, default: &str) -> Result<String, sqlx::Error> {
@@ -360,6 +360,11 @@ pub async fn wifi(db: &SqlitePool) -> R<Value> {
     })
 }
 
+/// Extra guest networks a meeting can pick (shown only on that meeting's door).
+pub async fn wifi_extra(db: &SqlitePool) -> R<Value> {
+    Ok(json_list(get(db, "wifi_extra").await?))
+}
+
 fn json_list(v: Option<String>) -> Value {
     v.and_then(|t| serde_json::from_str::<Value>(&t).ok()).unwrap_or(json!([]))
 }
@@ -386,6 +391,7 @@ async fn cfg_all(db: &SqlitePool) -> R<Value> {
     v["wifi_ssid"] = json!(text_or(db, "wifi_ssid", "").await?);
     v["wifi_password"] = json!(text_or(db, "wifi_password", "").await?);
     v["wifi_show"] = json!(get(db, "wifi_show").await?.as_deref() == Some("1"));
+    v["wifi_extra"] = json_list(get(db, "wifi_extra").await?);
     v["audit_keep_days"] = json!(audit_keep_days(db).await);
     v["events_keep_days"] = json!(events_keep_days(db).await);
     v["session_days"] = json!(session_days(db).await?);
@@ -445,6 +451,10 @@ async fn put_extra(a: &Admin, st: &Shared, m: serde_json::Map<String, Value>) ->
             "custom_notices" | "custom_ways" => {
                 let list: Vec<crate::presets::CustomDef> = serde_json::from_value(v.clone()).map_err(|_| bad("geçersiz özel kayıt"))?;
                 crate::presets::custom_defs(&list, k == "custom_notices")?.unwrap_or_default()
+            }
+            "wifi_extra" => {
+                let list: Vec<crate::presets::WifiNet> = serde_json::from_value(v.clone()).map_err(|_| bad("geçersiz Wi-Fi ağı"))?;
+                crate::presets::wifi_nets(&list)?.unwrap_or_default()
             }
             "kiosk_pin" => kiosk_pin_hash(&text(v, 12)?)?,
             "quick_minutes" => {

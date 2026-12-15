@@ -3,6 +3,7 @@ import { X } from 'lucide-react'
 import { getLang, t } from '../i18n'
 import { allNotices, allWays, CLASS_STYLE, classDef, classesFor, ICONS, parseNotice, WAY_DIRS, type WayPoint } from '../presets'
 import '../notices.css'
+import { QuickCustom } from './CustomMarks'
 
 /** One-click notice chips; timed ones (catering, break...) get a time picker once selected. */
 export function NoticePicker({ value, onChange, max = 10 }: { value: string[]; onChange: (v: string[]) => void; max?: number }) {
@@ -25,6 +26,7 @@ export function NoticePicker({ value, onChange, max = 10 }: { value: string[]; o
             </button>
           )
         })}
+        {value.length < max && <QuickCustom kind="custom_notices" onAdded={(k) => onChange([...value, k])} />}
       </div>
       {value.some((v) => parseNotice(v).param) && (
         <div className="np-times">
@@ -107,6 +109,7 @@ export function WayEditor({ value, onChange }: { value: WayPoint[]; onChange: (v
               <d.icon size={15} />
             </button>
           ))}
+          <QuickCustom kind="custom_ways" onAdded={setKind} />
         </div>
       )}
     </div>

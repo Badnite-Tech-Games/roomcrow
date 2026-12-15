@@ -19,7 +19,7 @@
 .cm-icon { position: relative; }
 .cm-icon .btn.small { width: 34px; padding: 0; }
 .btn.tone-ok { color: var(--green); } .btn.tone-warn { color: var(--orange); } .btn.tone-danger { color: var(--red); } .btn.tone-info { color: var(--accent); }
-.ip-pop { position: absolute; z-index: 20; top: 36px; left: 0; width: min(420px, 80vw); padding: 10px; border-radius: 14px; background: var(--surface); box-shadow: 0 12px 40px rgba(0, 0, 0, 0.25), 0 0 0 0.5px var(--sep); }
+.ip-pop { position: fixed; z-index: 1000; top: 50%; left: 50%; transform: translate(-50%, -50%); width: min(420px, 92vw); padding: 10px; border-radius: 14px; background: var(--surface); box-shadow: 0 12px 40px rgba(0, 0, 0, 0.25), 0 0 0 0.5px var(--sep); }
 .ip-head { display: flex; gap: 6px; align-items: center; margin-bottom: 8px; }
 .ip-head .field { flex: 1; height: 30px; }
 .ip-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(38px, 1fr)); gap: 4px; max-height: 260px; overflow: auto; }

@@ -35,7 +35,8 @@ export type Room = {
   default_notices?: string[]
 }
 export type Pending = { id: string; platform: string; code: string; expires: number; created_at: number }
-export type Slot = { m: number; who: string; topic?: string | null }
+/** Meeting flow item: a talk (no kind) or a break / catering / other notice; `from`/`to` are HH:MM. */
+export type Slot = { m: number; who: string; topic?: string | null; from?: string; to?: string; kind?: string }
 export type Ev = {
   id: number
   title: string
@@ -52,6 +53,8 @@ export type Ev = {
   /** clock-time programme (the door agenda); `agenda` above is the timed speaker slots */
   timeline?: { t: string; title: string }[]
   notice_note?: string | null
+  /** extra guest network id for this meeting; null = default network */
+  wifi?: string | null
 }
 export type SchedEv = Ev & { room_id: number }
 /** Door-screen appearance; mirrors server/src/look.rs. */

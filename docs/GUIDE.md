@@ -210,7 +210,11 @@ room override the general door-screen design.
 
 Open a meeting to set:
 
-- **Speakers**: names shown on the door screen, optional timed slots.
+- **Flow**: talks, breaks and catering with a start and end time each; a talk has a speaker and a topic. The
+  door shows a band over the meeting's length, what runs now with the time it has left, and the next item
+  ("Next: Break 12:06, in 5 min"). Add rows with *+ Speaker*, *Break* or *Catering*; any notice, your own
+  included, can be a row.
+- **Speakers**: names shown on the door screen.
 - **Notices, one click each**: Wi-Fi details, catering time, break, no phones, no recording, no photos, silence,
   do not disturb, door closed, video call in progress, interpreting, ID check, clean desk, cleaning, and more.
   Timed ones (catering, break, cleaning, setup) ask for a time.
@@ -224,10 +228,14 @@ Open a meeting to set:
 under **Settings > Door screens > Custom notices / Custom signs**: pick an icon from the icon library (search by
 English name: phone, car, coffee…), write the text in Turkish and/or English, and for notices a colour (info,
 positive, warning, prohibition, neutral). They then appear in every notice picker and in the room's sign editor.
-Deleting one removes it from the doors too.
+You can also make one on the spot with *New notice* in a notice picker or *New sign* in the sign editor.
+Deleting one removes it from the doors too. Write both languages if your doors switch language: a text given in
+one language only shows in that language on both.
 
 **Guest Wi-Fi** shows as a card with a QR code in the side column of the door screen (under the countdown), so
-the other notices stay on one tidy row.
+the other notices stay on one tidy row. Besides the default network you can keep up to 10 more under
+**Settings > Guest Wi-Fi > Other guest networks** (an event network, a partner network…). When a meeting has the
+*Wi-Fi info* notice, pick its network in the meeting; that door then shows that network instead of the default.
 
 ### Door-screen look
 
@@ -289,7 +297,8 @@ Outgoing connections never reach loopback or link-local addresses; private LAN a
   address cannot be bound the server falls back to the default so you can never lock yourself out.
 - **Security**: kiosk PIN (default `1234`), ask for the administrator password on door screens, session length
   (sign-in attempts are rate-limited per address).
-- **Guest Wi-Fi**: network name and password, optionally shown on door screens.
+- **Guest Wi-Fi**: network name and password, optionally shown on door screens, plus other networks meetings
+  can pick.
 - **Door screens**: defaults (language, notices, quick-book length, working hours), custom notices and signs.
 - **Notifications / e-mail**: pointer to Integrations.
 - **Data**: backup download, retention of the log and old meetings.
@@ -312,6 +321,7 @@ Outgoing connections never reach loopback or link-local addresses; private LAN a
 | Screen is not in the list | It must be on a network the server allows (Settings > Network); try the address by hand |
 | Android app shows *App is pinned* | Normal without device owner; see [kiosk lock](#5-lock-a-screen-into-kiosk-mode) |
 | Notch or camera hole covers text | Update the app and reload the screen |
+| Android app will not start after reinstalling ("Lock Task Mode violation") | The old app was removed while pinned. Run `adb shell am task lock stop`, or restart the device. Exit kiosk before uninstalling |
 | Forgot the kiosk PIN | Set a new one in the panel (Settings > Security); online screens take it at once |
 | Screenshot / reboot buttons are grey | The screen is a plain browser: use the Android app or `roomcrow --screen` |
 | `--screen` says the certificate does not match | Wrong fingerprint, or another machine answers at that address; copy the line again from Settings > Network |

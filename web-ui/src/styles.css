@@ -720,3 +720,21 @@ code.pin { font-family: var(--mono); font-size: 12px; color: var(--label-2); wor
 .shot { margin: -8px 0 20px; }
 .shot img { display: block; width: 100%; border-radius: 12px; box-shadow: var(--card-shadow); }
 .shot figcaption { font-size: 12px; margin-top: 4px; text-align: right; }
+
+/* Meeting flow band: talks, breaks and catering over the meeting's length, with countdowns. */
+.scr-flow { margin-top: calc(1.6 * var(--u)); max-width: calc(90 * var(--u)); }
+.scr-flow-bar { position: relative; height: calc(1.4 * var(--u)); border-radius: 999px; background: rgba(255, 255, 255, 0.14); overflow: hidden; }
+.scr-flow-bar i { position: absolute; top: 0; bottom: 0; border-right: 2px solid rgba(0, 0, 0, 0.25); background: rgba(255, 255, 255, 0.35); }
+.scr-flow-bar i.k-ok { background: #34c759; }
+.scr-flow-bar i.k-warn { background: #ff9f0a; }
+.scr-flow-bar i.k-danger { background: #ff453a; }
+.scr-flow-bar i.k-info { background: #0a84ff; }
+.scr-flow-bar i.k-neutral { background: rgba(255, 255, 255, 0.5); }
+.scr-flow-bar i.past { opacity: 0.35; }
+.scr-flow-bar i.on { box-shadow: inset 0 0 0 2px #fff; }
+.scr-flow-bar b { position: absolute; top: -2px; bottom: -2px; width: 3px; margin-left: -1px; background: #fff; border-radius: 2px; }
+.scr-flow-cap { display: flex; flex-wrap: wrap; gap: calc(0.6 * var(--u)) calc(2.4 * var(--u)); margin-top: calc(0.8 * var(--u)); font-size: calc(2.4 * var(--u) * var(--fs)); opacity: 0.9; }
+.scr-flow-cap .on { font-weight: 700; }
+.scr-flow-cap small { opacity: 0.75; font-weight: 400; margin-left: calc(0.4 * var(--u)); }
+.slot-add { gap: 8px; flex-wrap: wrap; }
+.np-quick { margin-top: 8px; }

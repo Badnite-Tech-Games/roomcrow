@@ -449,7 +449,7 @@ async fn room_delete(a: Admin, State(st): State<Shared>, Path(id): Path<i64>) ->
 
 // ---------- events ----------
 
-const EVENT_COLS: &str = "id, title, organizer, starts_at, ends_at, logo, agenda, speakers, notices, classification, show_agenda, timeline, notice_note";
+const EVENT_COLS: &str = "id, title, organizer, starts_at, ends_at, logo, agenda, speakers, notices, classification, show_agenda, timeline, notice_note, wifi";
 
 #[derive(Serialize, sqlx::FromRow)]
 struct Event {
@@ -471,6 +471,8 @@ struct Event {
     #[serde(serialize_with = "raw_arr")]
     timeline: Option<String>,
     notice_note: Option<String>,
+    /// Extra guest network shown for this meeting (settings `wifi_extra` id); None = the default network.
+    wifi: Option<String>,
 }
 
 /// Like `raw_json` but an empty column is `[]`.
@@ -483,13 +485,22 @@ fn raw_json<S: serde::Serializer>(v: &Option<String>, s: S) -> Result<S::Ok, S::
     v.as_deref().and_then(|t| serde_json::from_str::<Value>(t).ok()).serialize(s)
 }
 
-/// One speaker slot; slots run back to back from the meeting's start.
+/// One item of the meeting's flow: a talk (speaker) or a break, catering or other notice kind.
+/// With `from`/`to` (HH:MM) it runs at those times; without, items run back to back from the start for `m` minutes.
 #[derive(Serialize, Deserialize)]
 struct Slot {
     m: i64,
+    #[serde(default)]
     who: String,
     #[serde(default)]
     topic: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    from: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    to: Option<String>,
+    /// None = talk; otherwise a notice key ("break", "catering", "x_...").
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    kind: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -515,6 +526,9 @@ struct EventReq {
     timeline: Option<Vec<crate::presets::TimelineItem>>,
     #[serde(default)]
     notice_note: Option<String>,
+    /// Absent = unchanged; "" = the default network.
+    #[serde(default)]
+    wifi: Option<String>,
 }
 
 type Col = Option<Option<String>>;
@@ -524,6 +538,7 @@ struct NoticeCols {
     classification: Col,
     timeline: Col,
     note: Col,
+    wifi: Col,
 }
 
 fn notice_cols(r: &EventReq) -> R<NoticeCols> {
@@ -534,6 +549,7 @@ fn notice_cols(r: &EventReq) -> R<NoticeCols> {
         classification: r.classification.as_deref().map(p::classification).transpose()?,
         timeline: r.timeline.as_deref().map(p::timeline).transpose()?,
         note: r.notice_note.as_deref().map(p::note).transpose()?,
+        wifi: r.wifi.as_deref().map(p::wifi_id).transpose()?,
     })
 }
 
@@ -541,7 +557,8 @@ async fn write_notice_cols(st: &Shared, id: i64, c: NoticeCols, show: Option<boo
     sqlx::query(
         "UPDATE events SET speakers = CASE WHEN ?2 THEN ?3 ELSE speakers END, notices = CASE WHEN ?4 THEN ?5 ELSE notices END,
            classification = CASE WHEN ?6 THEN ?7 ELSE classification END, show_agenda = COALESCE(?8, show_agenda),
-           timeline = CASE WHEN ?9 THEN ?10 ELSE timeline END, notice_note = CASE WHEN ?11 THEN ?12 ELSE notice_note END WHERE id = ?1",
+           timeline = CASE WHEN ?9 THEN ?10 ELSE timeline END, notice_note = CASE WHEN ?11 THEN ?12 ELSE notice_note END,
+           wifi = CASE WHEN ?13 THEN ?14 ELSE wifi END WHERE id = ?1",
     )
     .bind(id)
     .bind(c.speakers.is_some())
@@ -555,6 +572,8 @@ async fn write_notice_cols(st: &Shared, id: i64, c: NoticeCols, show: Option<boo
     .bind(c.timeline.flatten())
     .bind(c.note.is_some())
     .bind(c.note.flatten())
+    .bind(c.wifi.is_some())
+    .bind(c.wifi.flatten())
     .execute(&st.db)
     .await?;
     Ok(())
@@ -572,15 +591,23 @@ async fn event_extras(st: &Shared, r: &EventReq) -> R<(Option<String>, Option<i6
     let agenda = match &r.agenda {
         Some(slots) if !slots.is_empty() => {
             if slots.len() > 20 {
-                return Err(bad("en fazla 20 konuşmacı"));
+                return Err(bad("en fazla 20 akış maddesi"));
             }
             let mut clean = Vec::with_capacity(slots.len());
             for s in slots {
                 let topic = s.topic.as_deref().map(str::trim).filter(|t| !t.is_empty()).map(clean_name).transpose()?;
-                if !(1..=600).contains(&s.m) {
+                let kind = s.kind.as_deref().filter(|k| *k != "talk").map(crate::presets::flow_kind).transpose()?;
+                let who = s.who.trim();
+                let who = if kind.is_none() || !who.is_empty() { clean_name(who)? } else { String::new() };
+                let (from, to, m) = match (&s.from, &s.to) {
+                    (Some(f), Some(t)) => (Some(f.clone()), Some(t.clone()), crate::presets::span(f, t)?),
+                    (None, None) => (None, None, s.m),
+                    _ => return Err(bad("başlangıç ve bitiş saati birlikte verilmeli")),
+                };
+                if !(1..=600).contains(&m) {
                     return Err(bad("konuşma süresi 1–600 dakika olmalı"));
                 }
-                clean.push(Slot { m: s.m, who: clean_name(&s.who)?, topic });
+                clean.push(Slot { m, who, topic, from, to, kind });
             }
             Some(serde_json::to_string(&clean).unwrap_or_default())
         }
@@ -1080,6 +1107,12 @@ async fn display_state(st: &Shared, id: &str) -> R<Value> {
         .await?;
         events.extend(past);
     }
+    // Only the extra networks this room's meetings picked: no other network's password reaches the door.
+    let used: Vec<&str> = events.iter().filter_map(|e| e.wifi.as_deref()).collect();
+    let mut wifis = branding::wifi_extra(&st.db).await?;
+    if let Some(list) = wifis.as_array_mut() {
+        list.retain(|w| w["id"].as_str().is_some_and(|id| used.contains(&id)));
+    }
     Ok(json!({
         "paired": true,
         "device": { "id": id, "name": d.name },
@@ -1091,6 +1124,7 @@ async fn display_state(st: &Shared, id: &str) -> R<Value> {
         "kiosk_pin": if d.platform == "android" { branding::kiosk_pin(&st.db).await? } else { Value::Null },
         "branding": branding::payload(st).await?,
         "wifi": branding::wifi(&st.db).await?,
+        "wifis": wifis,
         "look": look::for_room(&st.db, room.as_ref().map(|r| r.id)).await?,
         "now": t,
     }))

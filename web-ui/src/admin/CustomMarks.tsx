@@ -1,8 +1,9 @@
 import { useState } from 'react'
 import { Plus, X } from 'lucide-react'
-import { t } from '../i18n'
+import { getLang, t } from '../i18n'
+import { api, ApiError } from '../api'
 import { ICON_LIB } from '../iconlib'
-import type { CustomDef, Tone } from '../presets'
+import { customLists, extraWifis, setCustom, type CustomDef, type Tone } from '../presets'
 
 const TONES: [Tone, string][] = [
   ['info', 'Bilgi'],
@@ -83,6 +84,74 @@ export function CustomMarks({ value, onChange, tones }: { value: CustomDef[]; on
           <Plus size={14} /> {t('Ekle')}
         </button>
       )}
+    </div>
+  )
+}
+
+/** "+ New" inside a picker: makes a custom notice or sign on the spot (saved to Settings) and hands its key back. */
+export function QuickCustom({ kind, onAdded }: { kind: 'custom_notices' | 'custom_ways'; onAdded: (key: string) => void }) {
+  const tones = kind === 'custom_notices'
+  const [open, setOpen] = useState(false)
+  const [d, setD] = useState<CustomDef>({ key: '', icon: tones ? 'Info' : 'MapPin', tone: tones ? 'info' : undefined, tr: '', en: '' })
+  const [pick, setPick] = useState(false)
+  const [err, setErr] = useState('')
+  const I = ICON_LIB[d.icon] ?? ICON_LIB.Info
+  const add = async () => {
+    const text = (getLang() === 'tr' ? d.tr : d.en).trim()
+    if (!text) return
+    const def = { ...d, key: newKey(), tr: getLang() === 'tr' ? text : '', en: getLang() === 'tr' ? '' : text }
+    const lists = customLists()
+    const next = [...lists[kind], def]
+    try {
+      await api('/api/settings', { method: 'PUT', body: { [kind]: next } })
+      setCustom({ ...lists, [kind]: next, wifi_extra: extraWifis() })
+      onAdded(def.key)
+      setOpen(false)
+      setD({ ...d, tr: '', en: '' })
+      setErr('')
+    } catch (e) {
+      setErr(e instanceof ApiError ? e.message : t('Kaydedilemedi'))
+    }
+  }
+  if (!open)
+    return (
+      <button type="button" className="np-chip" onClick={() => setOpen(true)}>
+        <Plus size={14} /> {tones ? t('Yeni duyuru') : t('Yeni işaret')}
+      </button>
+    )
+  return (
+    <div className="cm-row np-quick">
+      <span className="cm-icon">
+        <button type="button" className={`btn small tone-${d.tone ?? 'info'}`} aria-label={t('İkon seç')} onClick={() => setPick(!pick)}>
+          <I size={16} />
+        </button>
+        {pick && <IconPicker value={d.icon} onPick={(n) => setD({ ...d, icon: n })} onClose={() => setPick(false)} />}
+      </span>
+      <input
+        className="field"
+        autoFocus
+        maxLength={60}
+        placeholder={tones ? t('Örn. Telefonlar sessize') : t('Örn. B salonu')}
+        value={getLang() === 'tr' ? d.tr : d.en}
+        onChange={(e) => setD(getLang() === 'tr' ? { ...d, tr: e.target.value } : { ...d, en: e.target.value })}
+        onKeyDown={(e) => e.key === 'Enter' && (e.preventDefault(), add())}
+      />
+      {tones && (
+        <select className="popup" value={d.tone ?? 'info'} onChange={(e) => setD({ ...d, tone: e.target.value as Tone })}>
+          {TONES.map(([k, l]) => (
+            <option key={k} value={k}>
+              {t(l)}
+            </option>
+          ))}
+        </select>
+      )}
+      <button type="button" className="btn small primary" onClick={add}>
+        {t('Ekle')}
+      </button>
+      <button type="button" className="icon-btn" aria-label={t('Vazgeç')} onClick={() => setOpen(false)}>
+        <X size={14} />
+      </button>
+      {err && <span className="auth-err">{err}</span>}
     </div>
   )
 }

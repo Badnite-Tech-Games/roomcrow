@@ -15,6 +15,7 @@ type Ext = {
   classification?: string | null
   show_agenda?: boolean
   notice_note?: string
+  wifi?: string | null
   timeline?: { t?: string; title?: string }[] | null
 }
 type Cfg = { work_start?: string; work_end?: string; time_fmt?: string; quick_minutes?: number; custom_notices?: CustomDef[]; custom_ways?: CustomDef[] }
@@ -59,17 +60,27 @@ export function toneStyle(l: Look, status: Status): React.CSSProperties {
   return { background: `radial-gradient(130% 100% at 0% 0%, ${shade(c, 0.22)} 0%, ${c} 50%, ${shade(c, -0.4)} 100%)` }
 }
 
-/** Speaker slots run back to back from the start; returns the one running now and the next. */
-export function speakers(ev: Ev, nowS: number) {
-  let at = ev.starts_at
-  for (let i = 0; i < (ev.agenda?.length ?? 0); i++) {
-    const s = ev.agenda![i]
-    // Slots past the meeting's end (planned too long, or ended early) never show.
-    const end = Math.min(at + s.m * 60, ev.ends_at)
-    if (nowS < end) return nowS >= at ? { now: s, until: end, next: end < ev.ends_at ? ev.agenda![i + 1] : undefined } : null
-    at = end
+/** The meeting's flow (talks, breaks, catering) on the clock: items with `from`/`to` run at those times
+ *  (on the meeting's day, or the next one past midnight); older items run back to back from the start. */
+export function flow(ev: Ev, nowS: number) {
+  const d = new Date(ev.starts_at * 1000)
+  const startMin = d.getHours() * 60 + d.getMinutes()
+  const midnight = ev.starts_at - startMin * 60 - d.getSeconds()
+  const clock = (x: string) => {
+    const m = Number(x.slice(0, 2)) * 60 + Number(x.slice(3, 5))
+    return midnight + (m < startMin - 60 ? m + 1440 : m) * 60
   }
-  return null
+  let at = ev.starts_at
+  const items = (ev.agenda ?? []).map((s) => {
+    const from = s.from && s.to ? clock(s.from) : at
+    let end = s.from && s.to ? clock(s.to) : from + s.m * 60
+    if (end <= from) end += 86400
+    at = end
+    return { s, from, end: Math.min(end, ev.ends_at) }
+  }).filter((x) => x.from < ev.ends_at).sort((a, b) => a.from - b.from)
+  const cur = items.find((x) => x.from <= nowS && nowS < x.end)
+  const next = items.find((x) => x.from > nowS)
+  return { items, cur, next }
 }
 
 type Props = {
@@ -121,8 +132,11 @@ export function RoomScreen({ state, now, onBook, onEnd, pending }: Props) {
 
   const { current, next, status, sorted } = analyze(state.events, nowS)
   const room = state.room as typeof state.room & RoomX
-  const wifi = (state as { wifi?: Wifi }).wifi ?? null
   const focus = ext(current ?? (status === 'soon' ? next : undefined))
+  // The meeting's own guest network if it picked one, else the default network.
+  const wifis = (state as { wifis?: { id: string; ssid: string; password: string }[] }).wifis ?? []
+  // A picked network that is gone shows nothing rather than the default one.
+  const wifi = focus.wifi ? wifis.find((w) => w.id === focus.wifi) ?? null : ((state as { wifi?: Wifi }).wifi ?? null)
   const mark = focus.classification || null
   const notices = [...new Set([...(focus.notices ?? []), ...(room.default_notices ?? [])])].map(notice).filter((n) => !n.gone)
   // Wi-Fi is a card of its own in the side column, not a chip: it carries a QR and a password.
@@ -254,7 +268,10 @@ export function RoomScreen({ state, now, onBook, onEnd, pending }: Props) {
 /** The meeting in focus: logo, title, time, organizer and the speaker on now, each optional. */
 function Meeting({ ev, look, nowS, soon, priv }: { ev: Ev; look: Look; nowS: number; soon?: boolean; priv?: boolean }) {
   if (priv) return null
-  const sp = look.m_speakers && !soon ? speakers(ev, nowS) : null
+  const fl = look.m_speakers && !soon ? flow(ev, nowS) : null
+  const cur = fl?.cur && !fl.cur.s.kind ? fl.cur : undefined
+  const nextTalk = fl?.items.find((x) => x.from >= (cur?.end ?? Infinity) && !x.s.kind)
+  const sp = cur ? { now: cur.s, until: cur.end, next: nextTalk?.s } : null
   const time = soon ? t('Başlangıç {t}', { t: fmtTime(ev.starts_at) }) : `${fmtTime(ev.starts_at)} – ${fmtTime(ev.ends_at)}`
   const line = [look.m_time && time, look.m_organizer && ev.organizer].filter(Boolean).join(' · ')
   return (
@@ -290,6 +307,52 @@ function Meeting({ ev, look, nowS, soon, priv }: { ev: Ev; look: Look; nowS: num
           )}
         </div>
       )}
+      {fl && fl.items.some((x) => x.s.kind) && <Flow ev={ev} fl={fl} nowS={nowS} />}
+    </div>
+  )
+}
+
+const flowLabel = (s: { kind?: string; who: string; topic?: string | null }) =>
+  s.kind ? notice(s.kind).label + (s.topic ? ` · ${s.topic}` : '') : s.who + (s.topic ? ` · ${s.topic}` : '')
+const left = (sec: number) => {
+  const m = Math.max(1, Math.ceil(sec / 60))
+  return m >= 60 ? t('{h} sa {m} dk', { h: Math.floor(m / 60), m: m % 60 }) : t('{m} dk', { m })
+}
+
+/** The meeting's flow as a band: a bar per item over the meeting's length, what runs now and how long it has
+ *  left, and when the next one (a break, catering...) starts. */
+function Flow({ ev, fl, nowS }: { ev: Ev; fl: ReturnType<typeof flow>; nowS: number }) {
+  const len = Math.max(1, ev.ends_at - ev.starts_at)
+  const pct = (x: number) => `${(Math.min(Math.max(x - ev.starts_at, 0), len) / len) * 100}%`
+  const { cur, next } = fl
+  return (
+    <div className="scr-flow">
+      <div className="scr-flow-bar">
+        {fl.items.map((x, i) => {
+          const N = x.s.kind ? notice(x.s.kind) : null
+          return (
+            <i
+              key={i}
+              className={`${x.s.kind ? `k-${N?.tone ?? 'info'}` : 'k-talk'}${x === cur ? ' on' : x.end <= nowS ? ' past' : ''}`}
+              style={{ left: pct(x.from), width: `calc(${pct(x.end)} - ${pct(x.from)})` }}
+              title={flowLabel(x.s)}
+            />
+          )
+        })}
+        <b style={{ left: pct(nowS) }} />
+      </div>
+      <div className="scr-flow-cap">
+        {cur && (
+          <span className="on">
+            {flowLabel(cur.s)} <small>{t('bitişine {d}', { d: left(cur.end - nowS) })}</small>
+          </span>
+        )}
+        {next && (
+          <span>
+            {t('Sırada')}: {flowLabel(next.s)} {fmtTime(next.from)} <small>{t('{d} sonra', { d: left(next.from - nowS) })}</small>
+          </span>
+        )}
+      </div>
     </div>
   )
 }

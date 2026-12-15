@@ -46,14 +46,23 @@ export const ICONS: Record<string, LucideIcon> = ICON_LIB
 export type CustomDef = { key: string; icon: string; tone?: Tone; tr: string; en: string }
 let customNotices: NoticeDef[] = []
 let customWays: WayKind[] = []
+let rawCustom: { custom_notices: CustomDef[]; custom_ways: CustomDef[] } = { custom_notices: [], custom_ways: [] }
+export type WifiNet = { id: string; name: string; ssid: string; password: string }
+let wifiNets: WifiNet[] = []
 /** Fills the custom catalogue from the server's settings (panel) or the door state (screen). */
-export function setCustom(cfg: { custom_notices?: CustomDef[]; custom_ways?: CustomDef[] } | undefined) {
+export function setCustom(cfg: { custom_notices?: CustomDef[]; custom_ways?: CustomDef[]; wifi_extra?: WifiNet[] } | undefined) {
+  rawCustom = { custom_notices: cfg?.custom_notices ?? [], custom_ways: cfg?.custom_ways ?? [] }
+  wifiNets = cfg?.wifi_extra ?? []
   const fill = (d: CustomDef) => ({ ...d, tr: d.tr || d.en, en: d.en || d.tr })
   customNotices = (cfg?.custom_notices ?? []).map((d) => ({ ...fill(d), tone: d.tone ?? 'info' }))
   customWays = (cfg?.custom_ways ?? []).map(fill)
 }
 export const allNotices = () => [...NOTICES, ...customNotices]
 export const allWays = () => [...WAY_KINDS, ...customWays]
+/** The stored custom lists as the server keeps them (for adding one from a picker). */
+export const customLists = () => rawCustom
+/** Extra guest networks a meeting can pick (panel only). */
+export const extraWifis = () => wifiNets
 
 export const noticeDef = (key: string) => allNotices().find((n) => n.key === key.split('@')[0])
 /** "catering@12:30" -> { key: 'catering', param: '12:30' } */
