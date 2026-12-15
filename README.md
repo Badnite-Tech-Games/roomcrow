@@ -18,8 +18,12 @@ right at the door. Everything is managed from one web panel.
 **Door screen**
 - Status colour, meeting title, time range, organiser, countdown ring, day timeline
 - Company logo, room name and capacity, local weather, date and clock in the top bar
-- Optional per meeting: the logo of the company holding it, and speakers who take turns by the
-  clock (30 minutes for one person, an hour for the next); the screen shows who is on now
+- Optional per meeting: the logo of the company holding it, and a **flow** of talks, breaks and
+  catering with their times; a band on the door shows what runs now, how long it has left and
+  what comes next
+- Notices with one tap (no phones, catering 12:30, interpreting…), your own notices and signs with
+  an icon library, wayfinding arrows, classification markings
+- Guest Wi-Fi as a QR card; several networks, picked per meeting
 - **Your look**: status colours, glow or flat background, a background photo, and every widget
   (clock, date, weather, capacity, timeline, next meetings, a footer line) switched on or off;
   set once for all rooms, or per room

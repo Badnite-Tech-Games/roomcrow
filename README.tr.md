@@ -18,8 +18,12 @@ yapılabilir, süren toplantı erken bitirilebilir. Her şey tek bir web panelin
 **Kapı ekranı**
 - Durum rengi, toplantı adı, saat aralığı, düzenleyen, geri sayım halkası, gün zaman çizelgesi
 - Üst şeritte şirket logosu, oda adı ve kapasitesi, hava durumu, tarih ve saat
-- Toplantıya göre isteğe bağlı: toplantıyı yapan firmanın logosu ve saate göre sırayla konuşanlar
-  (ilk 30 dakika bir kişi, sonraki 1 saat başka biri); ekran o an konuşanı gösterir
+- Toplantıya göre isteğe bağlı: toplantıyı yapan firmanın logosu ve saatleriyle konuşma, mola ve
+  ikramlardan oluşan bir **akış**; kapıdaki kuşak o anki maddeyi, bitişine kalan süreyi ve sıradakini
+  gösterir
+- Tek dokunuşla duyurular (telefon yasak, ikram 12:30, simultane çeviri…), ikon kütüphanesiyle kendi
+  duyuru ve yön işaretleriniz, yön okları, gizlilik dereceleri
+- QR kartlı misafir Wi-Fi; birden fazla ağ, toplantıya göre seçilir
 - **Kendi görünümünüz**: durum renkleri, ışıltılı ya da düz zemin, arka plan fotoğrafı ve her
   widget (saat, tarih, hava durumu, kapasite, zaman çizelgesi, sıradaki toplantılar, alt bilgi)
   ayrı ayrı açılıp kapanır; tüm odalar için bir kez ya da odaya özel
