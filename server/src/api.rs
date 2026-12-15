@@ -1108,7 +1108,12 @@ async fn display_state(st: &Shared, id: &str) -> R<Value> {
         events.extend(past);
     }
     // Only the extra networks this room's meetings picked: no other network's password reaches the door.
-    let used: Vec<&str> = events.iter().filter_map(|e| e.wifi.as_deref()).collect();
+    // ...and only while that meeting still shows the Wi-Fi notice.
+    let used: Vec<&str> = events
+        .iter()
+        .filter(|e| e.notices.as_deref().is_some_and(|n| serde_json::from_str::<Vec<String>>(n).is_ok_and(|l| l.iter().any(|k| k == "wifi"))))
+        .filter_map(|e| e.wifi.as_deref())
+        .collect();
     let mut wifis = branding::wifi_extra(&st.db).await?;
     if let Some(list) = wifis.as_array_mut() {
         list.retain(|w| w["id"].as_str().is_some_and(|id| used.contains(&id)));
